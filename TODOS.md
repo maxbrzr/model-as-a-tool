@@ -1,0 +1,3 @@
+- examples for different scenarios, based on real / simulated data, that require different tools
+- access to many classical model as tools but also variety of foundation model, find free apis? or local deployments
+- a good way of evaluating, maybe show how using foundation models or specific tools has advantages over not giving agent any tool

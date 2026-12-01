@@ -1,0 +1,101 @@
+# One tool server, interchangeable harnesses. The LLM runs outside, behind any
+# OpenAI-compatible endpoint (KIT LLM service, vLLM, Ollama): set LLM_BASE_URL / LLM_API_KEY / LLM_MODEL in .env.
+#
+#   docker compose up -d tools                       # MCP at http://localhost:8000/mcp
+#   docker compose run --rm opencode run "Why ..."   # opencode, MCP client
+#   docker compose run --rm pi -p "Why ..."          # pi, via `mat call`
+#   docker compose --profile models up -d            # + foundation-model workers (one per model)
+#   docker compose --profile models up -d chronos2 tirex2   # or just some of them
+
+services:
+  tools:
+    build:
+      context: .
+      dockerfile: docker/tools.Dockerfile
+      args:
+        EXTRAS: ${TOOLS_EXTRAS:-plot}
+    image: model-as-a-tool/tools:${TOOLS_EXTRAS:-plot}
+    ports: ["8000:8000"]
+    volumes:
+      - ${MAT_DATA:-./data}:/data:ro
+      - ${MAT_IMPORT:-./import}:/import:ro      # drop files here for register_dataset
+      - results:/results
+      - hf-cache:/cache
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+      MAT_IMPORT_DIRS: /import
+      # foundation models run in their own worker containers (profile "models")
+      MAT_WORKERS: ${MAT_WORKERS:-chronos2=http://chronos2:8100,tirex2=http://tirex2:8100,toto2=http://toto2:8100,timesfm25=http://timesfm25:8100,timestral=http://timestral:8100}
+      MAT_ALLOW_RESTRICTED: ${MAT_ALLOW_RESTRICTED:-1}
+      MAT_MAX_CHARS: ${MAT_MAX_CHARS:-8000}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8000), 2)"]
+      interval: 10s
+      retries: 5
+
+  chronos2:
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: chronos2 } }
+    image: model-as-a-tool/worker-chronos2
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  tirex2:
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: tirex2 } }
+    image: model-as-a-tool/worker-tirex2
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  toto2:
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: toto2 } }
+    image: model-as-a-tool/worker-toto2
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  timesfm25:
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: timesfm25 } }
+    image: model-as-a-tool/worker-timesfm25
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  timestral:
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: timestral } }
+    image: model-as-a-tool/worker-timestral
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  opencode:
+    profiles: [harness]
+    build: { context: ., dockerfile: docker/opencode.Dockerfile }
+    depends_on: { tools: { condition: service_healthy } }
+    env_file: [{path: .env, required: false}]   # LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    stdin_open: true
+    tty: true
+
+  pi:
+    profiles: [harness]
+    build: { context: ., dockerfile: docker/pi.Dockerfile }
+    depends_on: { tools: { condition: service_healthy } }
+    env_file: [{path: .env, required: false}]
+    environment:
+      MAT_URL: http://tools:8000/mcp
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    stdin_open: true
+    tty: true
+
+volumes:
+  results:
+  hf-cache:
+    # fixed name: shared with workers started by hand (docker run -v mat-hf-cache:/cache ...),
+    # so model weights are downloaded once; created on first use if missing
+    name: mat-hf-cache

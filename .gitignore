@@ -1,0 +1,16 @@
+.DS_Store
+pdfs
+notes
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+results/
+.env
+evals/build/
+evals/build*/
+logs/
+benchmarks/raw/
+benchmarks/build/
+

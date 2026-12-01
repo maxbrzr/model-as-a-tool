@@ -1,0 +1,24 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local/{env:LLM_MODEL}",
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "OpenAI-compatible LLM (KIT, vLLM, Ollama)",
+      "options": {
+        "baseURL": "{env:LLM_BASE_URL}",
+        "apiKey": "{env:LLM_API_KEY}"
+      },
+      "models": {
+        "{env:LLM_MODEL}": {}
+      }
+    }
+  },
+  "mcp": {
+    "mat": {
+      "type": "remote",
+      "url": "http://tools:8000/mcp",
+      "enabled": true
+    }
+  }
+}

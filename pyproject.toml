@@ -1,0 +1,50 @@
+[project]
+name = "model-as-a-tool"
+version = "0.1.0"
+description = "Agent-friendly time-series model tools for manufacturing data (euroFMX WP4, T4.2/T4.3), served over MCP and CLI"
+readme = "README.md"
+authors = [
+    { name = "maxbrzr", email = "maximilian.burzer@kit.edu" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.3",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pyarrow>=16",
+    "scipy>=1.13",
+    "statsmodels>=0.14",
+    "scikit-learn>=1.5",
+    "ruptures>=1.1.9",
+    "pydantic>=2.7",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+# Time-series foundation models (pull in torch; keep out of the light image)
+tsfm = [
+    "chronos-forecasting>=2.0",
+]
+plot = [
+    "matplotlib>=3.8",
+]
+eval = [
+    "openai>=1.80",
+    "inspect-ai>=0.3.292",
+]
+
+[project.scripts]
+mat = "model_as_a_tool.cli:app"
+mat-mcp = "model_as_a_tool.mcp_server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

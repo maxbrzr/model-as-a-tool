@@ -1,0 +1,18 @@
+{
+  "providers": {
+    "llm": {
+      "baseUrl": "${LLM_BASE_URL}",
+      "api": "openai-completions",
+      "apiKey": "LLM_API_KEY",
+      "compat": {
+        "supportsDeveloperRole": false,
+        "supportsReasoningEffort": false
+      },
+      "models": [
+        {
+          "id": "${LLM_MODEL}"
+        }
+      ]
+    }
+  }
+}
