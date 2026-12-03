@@ -124,7 +124,7 @@ def benchmark_scorer():
 
 
 def _task(name: str, harness: str, models: str, tool_budget: int, build: str | None) -> Task:
-    tools = [t for t in ALL_TOOLS if t != "plot_series"] + ["find_similar", "classify_window"]
+    tools = [t for t in ALL_TOOLS if t != "plot_series"] + ["find_similar", "classify_window", "estimate_rul"]
     if harness == "pi":
         solver = pi_agent(INSTRUCTIONS, FINAL, has_answer, tool_budget,
                           workers=None if models == "foundation" else "")

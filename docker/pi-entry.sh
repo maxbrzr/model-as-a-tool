@@ -10,7 +10,8 @@ sed -e "s#\${LLM_BASE_URL}#${LLM_BASE_URL}#" -e "s#\${LLM_MODEL}#${LLM_MODEL}#" 
 
 if [ "${MAT_LOCAL_SERVER:-0}" = "1" ]; then
     export MAT_URL="http://127.0.0.1:8000/mcp"
-    mat-mcp --http --host 127.0.0.1 --port 8000 > /tmp/mat-server.log 2>&1 &
+    # restart the server if a tool call kills it, so one bad call does not fail the rest of the case
+    (while true; do mat-mcp --http --host 127.0.0.1 --port 8000 >> /tmp/mat-server.log 2>&1 || true; sleep 1; done) &
     i=0
     until python3 -c "import socket; socket.create_connection(('127.0.0.1', 8000), 1)" 2>/dev/null; do
         i=$((i + 1)); [ "$i" -gt 60 ] && { echo "tool server did not start" >&2; cat /tmp/mat-server.log >&2; exit 1; }

@@ -6,14 +6,18 @@ from .explore import describe_series, plot_series, view_series
 from .forecast import backtest_compare, forecast
 from .quality import check_quality
 from .relations import compare_windows, lagged_correlation, relation_check
+from .rul import estimate_rul
+from .signature import characterize_change
 from .similarity import classify_window, find_similar
 
 __all__ = [
     "backtest_compare",
+    "characterize_change",
     "check_quality",
     "classify_window",
     "compare_windows",
     "describe_series",
+    "estimate_rul",
     "detect_anomalies",
     "detect_change_points",
     "find_similar",

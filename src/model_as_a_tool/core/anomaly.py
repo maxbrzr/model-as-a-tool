@@ -15,10 +15,11 @@ import pandas as pd
 from scipy.stats import chi2
 
 from ..backends import get_backend
-from .data import SeriesRef, fmt_time, get_frame, parse_time, resample
+from .data import SeriesRef, fmt_time, get_frame, given, parse_time, resample
 from .results import save_result
 
 METHODS = ("zscore", "forecast_band", "hotelling_t2", "isolation_forest")
+FEATURES = ("value", "rolling_std")
 
 
 def _split(df: pd.DataFrame, reference_start, reference_end, start, end):
@@ -29,7 +30,7 @@ def _split(df: pd.DataFrame, reference_start, reference_end, start, end):
         test = df.loc[cut:]
     else:
         ref = df.loc[parse_time(reference_start, idx): parse_time(reference_end, idx)]
-        test = df.loc[parse_time(start, idx): parse_time(end, idx)] if (start or end) else \
+        test = df.loc[parse_time(start, idx): parse_time(end, idx)] if given(start, end) else \
             df.loc[ref.index[-1]:].iloc[1:]
     if len(ref) < 10 or len(test) < 1:
         raise ValueError(f"Reference ({len(ref)}) or test ({len(test)}) window too small")
@@ -69,12 +70,22 @@ def _events(idx, score, flag, min_run, contrib=None, columns=None) -> list[dict]
 def detect_anomalies(refs: list[str], method: str = "zscore", reference_start=None, reference_end=None,
                      reference_series: list[str] | None = None,
                      start=None, end=None, threshold: float | None = None, min_run: int = 3,
-                     model: str = "auto", chunk: int = 32, resample_every: float | None = None) -> dict[str, Any]:
+                     model: str = "auto", chunk: int = 32, resample_every: float | None = None,
+                     feature: str = "value", window: int = 20) -> dict[str, Any]:
     if method not in METHODS:
         raise ValueError(f"method must be one of {METHODS}")
+    if feature not in FEATURES:
+        raise ValueError(f"feature must be one of {FEATURES}")
+
+    def feat(frame: pd.DataFrame) -> pd.DataFrame:
+        # rolling_std: detect periods where a signal gets noisier/rougher (vibration, cavitation, loose parts)
+        return frame.rolling(window, min_periods=max(3, window // 2)).std().dropna() \
+            if feature == "rolling_std" else frame
+
     df = get_frame(refs)
     if resample_every:
         df = pd.concat([resample(df[c], resample_every) for c in df.columns], axis=1).dropna()
+    df = feat(df)
     if reference_series:
         # Reference = a separate known-good run (same signals, e.g. another dataset), test = this run.
         if len(reference_series) != len(refs):
@@ -82,8 +93,9 @@ def detect_anomalies(refs: list[str], method: str = "zscore", reference_start=No
         ref = get_frame(reference_series, reference_start, reference_end)
         if resample_every:
             ref = pd.concat([resample(ref[c], resample_every) for c in ref.columns], axis=1).dropna()
+        ref = feat(ref)
         ref.columns = df.columns
-        test = df.loc[parse_time(start, df.index): parse_time(end, df.index)] if (start or end) else df
+        test = df.loc[parse_time(start, df.index): parse_time(end, df.index)] if given(start, end) else df
         if len(ref) < 10 or len(test) < 1:
             raise ValueError(f"Reference ({len(ref)}) or test ({len(test)}) window too small")
     else:
@@ -147,6 +159,7 @@ def detect_anomalies(refs: list[str], method: str = "zscore", reference_start=No
     return {
         "result_id": rid,
         "method": method,
+        "feature": feature if feature == "value" else f"rolling_std over {window} samples",
         "score_unit": unit,
         "threshold": thr,
         "reference_window": [fmt_time(ref.index[0]), fmt_time(ref.index[-1])],

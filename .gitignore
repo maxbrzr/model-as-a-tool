@@ -13,4 +13,5 @@ evals/build*/
 logs/
 benchmarks/raw/
 benchmarks/build/
+benchmarks/build_fresh/
 

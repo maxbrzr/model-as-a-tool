@@ -58,7 +58,7 @@ RECOMMENDED CHECK: <what to inspect>
 
 ALL_TOOLS = ["list_datasets", "list_models", "describe_series", "view_series", "plot_series",
              "check_quality", "forecast", "backtest_compare", "detect_anomalies", "detect_change_points",
-             "compare_windows", "lagged_correlation", "relation_check", "get_result"]
+             "compare_windows", "characterize_change", "lagged_correlation", "relation_check", "get_result"]
 
 CONDITIONS = {
     "tools": ALL_TOOLS,  # explicit list: register_dataset stays out of the blind eval

@@ -124,12 +124,28 @@ def is_datetime_index(idx: pd.Index) -> bool:
     return isinstance(idx, pd.DatetimeIndex)
 
 
+def given(*times) -> bool:
+    """Is any of these times set? (0 is a time; None and "" are not)"""
+    return any(t is not None and t != "" for t in times)
+
+
 def parse_time(value: str | float | None, idx: pd.Index):
     if value is None or value == "":
         return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = None
     if is_datetime_index(idx):
+        # pd.Timestamp(8.0) would silently mean 1970; only "2020" and "20200309" are dates
+        if number is not None and not (isinstance(value, str) and value.isdigit() and len(value) in (4, 8)):
+            raise ValueError(f"time {value!r} is a number, but this dataset uses timestamps "
+                             f"({idx[0]} to {idx[-1]}); pass e.g. {str(idx[0])!r}")
         return pd.Timestamp(value)
-    return float(value)
+    if number is None:
+        raise ValueError(f"time {value!r} is not a number, but this dataset's time axis is numeric "
+                         f"({idx[0]:g} to {idx[-1]:g})")
+    return number
 
 
 def fmt_time(t) -> str | float:

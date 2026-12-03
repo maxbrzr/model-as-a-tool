@@ -1,57 +1,276 @@
 # model-as-a-tool
 
-Agent-friendly time-series model tools for manufacturing data, part of euroFMX
-WP4 (T4.2 GenAI tools for industrial agentic systems, T4.3 reasoning tools).
+A toolbox that lets an LLM agent analyse manufacturing sensor data, and an
+evaluation that tests whether the toolbox helps. Part of euroFMX WP4 (T4.2
+GenAI tools for industrial agentic systems, T4.3 reasoning tools).
 
-An operator asks an LLM agent a question ("Bottles from filler 2 fail the
-concentration check. Why?"). The agent doesn't do the math itself. It calls
-tools that run foundation models (Chronos-2, ...) and classical models
-(ETS, Gaussian processes, Hotelling T², isolation forest, PELT, ...) on data
-that stays server-side, then explains the result.
+An operator asks: "Bottles from filler 2 fail the concentration check. Why?"
+The agent calls tools that run classical and foundation models on the data,
+then explains the result.
+
+**Where we are (2026-12-02):** the toolbox and the evaluation work. We have
+**not yet shown that the toolbox beats an agent without it**. See
+[What the benchmarks show](#what-the-benchmarks-show) and
+[What's open](#whats-open).
+
+**Contents:** [How it fits together](#how-it-fits-together) ·
+[Tools](#tools) · [What the agent does with the tools](#what-the-agent-does-with-the-tools) ·
+[What the benchmarks show](#what-the-benchmarks-show) · [What's open](#whats-open) ·
+[Quick start](#quick-start-local) · [Foundation models](#foundation-models) ·
+[Docker](#docker) · [Running the evaluation](#running-the-evaluation-inspect-ai) ·
+[Your own data](#bringing-your-own-data-register_dataset)
+
+## How it fits together
 
 ```
-           opencode / Claude Code / Inspect AI        pi (no MCP by design)
-                      │  MCP (HTTP or stdio)              │  bash: `mat call <tool> '<json>'`
-                      ▼                                   ▼
-             ┌────────────────── tool server (mat-mcp) ──────────────────┐
-             │  thin adapters: mcp_server.py · cli.py                     │
-             │  core/: data · quality · explore · forecast · anomaly ·    │
-             │         relations · results (ids + provenance)             │
-             │  backends/: chronos2 · ets · naive · seasonal_naive · ...  │
-             └───────────────────────────┬────────────────────────────────┘
+ Question ──► Agent: pi (default), opencode or Inspect AI's built-in agent
+              │      the LLM runs elsewhere (KIT KI-Toolbox, Ollama, vLLM, ...)
+              │
+              │  tool calls that name data, e.g. "plant/XMV10", 8 h to 24 h
+              │  pi: `mat call <tool> '<json>'` · others: MCP
+              ▼
+       Tool server (src/model_as_a_tool)
+              ├── core/       the tools
+              ├── backends/   ETS, naive, seasonal naive (in-process)
+              └── workers     Chronos-2, TiRex-2, Toto 2, TimesFM 2.5, Timestral
+              │               (one container each, over HTTP)
+              ▼
+       Short JSON result ──► Agent ──► Answer
+                                         │  evaluation only
                                          ▼
-                         /data (CSV/Parquet + .meta.json)   /results
+                       Inspect AI compares it with a hidden answer key
 ```
+
+| Folder | Contents |
+|---|---|
+| [src/model_as_a_tool/](src/model_as_a_tool) | tools, model backends, worker, MCP server and CLI |
+| [skills/](skills/time-series-tools/SKILL.md), [harness/](harness) | what the agent is told about the tools, and the pi and opencode config |
+| [examples/](examples/make_examples.py) | simulators for the dosing line and the energy data |
+| [benchmarks/](benchmarks/build_benchmarks.py) | turns public datasets into blind cases |
+| [evals/](evals) | Inspect tasks, the pi runner, summaries and the tool-only baseline |
+| [docker/](docker) | images for the tools, pi, opencode and the workers |
+| [PLAN.md](PLAN.md) | detailed plan and ideas for later |
 
 **Design rules**
 
 - **References, not arrays.** The agent passes `dataset/column` and time
-  windows. Outputs are compact JSON (rounded, lists capped, ≤ 8000 chars by
-  default). Heavy results stay on the server under a `result_id`.
-- **Every detector compares against a normal reference window.** By default
-  that's the first 25 % of the data; the operator's examples become explicit
-  windows.
-- **Uncertainty and provenance in every result**: quantiles, coverage,
-  standardized residuals; tool, inputs and model version are stored with each
-  result.
-- **Harness-agnostic.** One core library has two adapters: MCP and a CLI. The
-  CLI works locally, or as an MCP client against the shared server (`mat call`).
+  windows. Outputs are compact JSON (≤ 8000 characters by default); heavy
+  results stay on the server under a `result_id`. One exception: in the pi
+  evals the case data is mounted in pi's own container, so pi can also read the
+  CSV directly, and sometimes does.
+- **Compare against normal.** Detectors need a reference: a window of the same
+  data (default: the first 25 %) or a separate normal run (`reference_series`).
+- **Provenance.** Stored results record the tool, its inputs and the version.
+- **Harness-agnostic.** One core library, with MCP and a CLI on top.
 
 ## Tools
 
-| Tool | What it answers | Models |
+There are 19, grouped by the question they answer.
+
+| Question | Tool | Method |
 |---|---|---|
-| `register_dataset` | Load the operator's file (URL or import folder) as a dataset | – |
-| `list_datasets`, `list_models`, `describe_series`, `view_series`, `plot_series` | What data is there, what does it look like | – |
-| `check_quality` | Can I trust this sensor (gaps, flatlines, spikes, range)? | rules |
-| `detect_anomalies` | Is something abnormal, since when, which signals contribute? | z-score/SPC, Hotelling T², isolation forest, forecast bands (TSFM/ETS) |
-| `detect_change_points` | When did the regime change (level, variance, slope)? | PELT (ruptures) |
-| `compare_windows` | What changed between normal and incident? | effect sizes |
-| `relation_check` | Does a signal still agree with the ones driving it? Which one is off? | ridge regression, Gaussian process |
-| `lagged_correlation` | Does A lead B? | cross-correlation |
-| `forecast`, `backtest_compare` | What happens next, will it cross a limit, which model to trust? With covariates: other sensors, and known-ahead plans | foundation models (workers), ETS, (seasonal) naive |
-| `find_similar` | Where else did the data look like this example? | window features, shape matching, or foundation-model embeddings |
-| `classify_window` | Label periods from a few operator examples (open set: "unknown") | k-nearest neighbours on features, shape or embeddings |
+| **What data is there?** | `list_datasets`, `describe_series`, `view_series`, `plot_series` | – |
+| Load my file | `register_dataset` | – |
+| Can I trust this sensor? | `check_quality` | rules: gaps, flatlines, spikes, range |
+| **What's abnormal, and since when?** | `detect_anomalies` | z-score, Hotelling T², isolation forest, forecast bands; on the level or the spread (`feature="rolling_std"`) |
+| When did the behaviour change? | `detect_change_points` | PELT: level, variance or slope |
+| **What's the cause?** What changed? | `compare_windows` | effect size, effect against the trend, spread ratio |
+| *How* did each signal change? | `characterize_change` (new) | step, drift, variance increase, oscillation, stick-slip |
+| Does a signal still agree with what drives it? | `relation_check` | ridge regression, Gaussian process |
+| Does A lead B? | `lagged_correlation` | cross-correlation |
+| **What happens next?** | `forecast`, `backtest_compare` | foundation models, ETS, (seasonal) naive; optional covariates |
+| How long until it fails? | `estimate_rul` (new) | regression and similarity to units that ran to failure |
+| **Have we seen this before?** | `find_similar` | features, shape or embeddings |
+| Which of my labelled examples is it? | `classify_window` | k-nearest neighbours; can answer "unknown" |
+| Helpers | `list_models`, `get_result` | – |
+
+"New" means built on 2026-12-01 and tested without an LLM only (see
+[fresh cases](#the-new-tools-on-fresh-cases-no-llm)). No agent has
+used these two tools yet, nor the `rolling_std` and trend options.
+
+## What the agent does with the tools
+
+Examples 1–4 are real runs (pi with `kit.deepseek-v4-flash`), shortened to the
+decisive steps. A typical case takes 10–25 calls.
+
+**1. A flow meter that lies (dosing simulator): correct**
+
+> "Product from the filler is failing the concentration check (AT_F2). Why?"
+
+| Step | Tool | Result |
+|---|---|---|
+| Is the complaint true? | `check_quality` | `AT_F2` (concentration) is below its minimum from 1.09 h; no sensor has spikes or flatlines |
+| What changed? | `compare_windows` | pump speed `SC_B` 50 → 42 %, concentration 10.8 → 9.3 °Bx, measured flow `FT_B` unchanged |
+| Does that fit together? | `relation_check` of `FT_B` against `SC_B` | no: 98 % of points break the usual relation, from 1.05 h |
+
+Answer: `ft_b`. The pump slowed down, yet the meter shows the same flow, so the
+meter reads too high.
+
+**2. Unknown bearing recording (CWRU): correct**
+
+One `classify_window` call with the four labelled recordings returns
+`outer_race`, confidence 1.0.
+
+**3. When was the anomaly? (SKAB pump rig): correct**
+
+`detect_anomalies` points at the flow signal. `detect_change_points` on it finds
+a drop at 13:25:28 and a recovery at 13:30:54. The true interval is
+13:24:38–13:31:38 (overlap 0.78; at least 0.5 is needed).
+
+**4. Two faults that look alike (Tennessee Eastman, IDV14): wrong**
+
+The agent found the onset (8.0 h) and the right area: reactor cooling, with the
+same mean but a much larger spread. It answered IDV11 (random variation)
+instead of IDV14 (sticking valve), and noted itself that it couldn't separate
+the two.
+
+**What `characterize_change` adds here** (called by a script, not by an agent):
+
+| Fault | Cooling-water valve signal `XMV10` |
+|---|---|
+| IDV4, temperature step | step |
+| IDV11, random variation | variance increase |
+| IDV14, sticking valve | oscillation, period 11 samples |
+
+Whether the agent uses this correctly is the next thing to test.
+
+**What still goes wrong: `water_step` (dosing simulator).** More water flows, the
+control loop follows, and the right answer is `none`. The agent sees the brief
+concentration dip and blames a component: `pump_a` twice (once together with
+`ffc_1`), `ft_a` once. That's 0/3.
+
+## What the benchmarks show
+
+Each case is blind: the agent sees the data and the question, never the answer
+key. Data and scoring rules are in
+[Running the evaluation](#running-the-evaluation-inspect-ai).
+
+| Benchmark | Data | Agent | Tools alone, fixed recipe (no LLM) |
+|---|---|---|---|
+| Dosing diagnosis | our simulator | 17/27 | – |
+| Forecast and early warning | our simulators | 10/18 | – |
+| CWRU: bearing condition | real test rig | **8/8** | 8/8 |
+| TEP: which of 9 faults, or none | public simulation | 5/10 | not scored: the recipe doesn't name faults |
+| SKAB: when is the anomaly | real test rig | 4/8 | at most 3/8 with the older tools, 6/8 with the new options ¹ |
+| C-MAPSS: remaining life | public simulation | 3/8 | 3/8 (mean fleet life), 5/8 with `estimate_rul` ¹ |
+| Steel: energy use tomorrow | real plant | 2/8 | 3/8 (same weekday last week), 0/8 (ETS) |
+
+Agent: pi with `kit.deepseek-v4-flash`, one attempt per case, **without** the new
+tools. The first three rows are the v3 run (2026-11-30), the others v4
+(2026-12-01). Recipes: [evals/tool_baseline.py](evals/tool_baseline.py).
+
+¹ **Optimistic:** developed on these same cases. The next table has the fair check.
+
+### The new tools on fresh cases (no LLM)
+
+On 2026-12-02 the tools were frozen and scored on 211 held-out cases
+(`build_benchmarks.py --fresh`). **They help, but less than the tuned cases
+suggested.** No agent was involved.
+
+| Benchmark | Tuned cases | Fresh cases | Simple reference on the fresh cases |
+|---|---|---|---|
+| SKAB, signal-picking recipe | 6/8 (75 %) | **13/21 (62 %)** | z-score 10/21; calling the whole recording anomalous 8/21 |
+| C-MAPSS, `estimate_rul` | 5/8 (63 %) | **44/80 (55 %)** | mean fleet life 28/80; always answering "75" 25/80 |
+| CWRU, `classify_window` | 8/8 | **38/40** | same four recordings, new crops, so not independent |
+| Steel, same weekday last week | 3/8 | **15/60** | ETS 10/60 |
+| TEP, `characterize_change` on `XMV10` | IDV4, 11, 14 separate | **same three patterns** | see below |
+
+- **SKAB:** the gain over a plain z-score is 3 cases of 21, too few to be sure.
+  The recipe still picks the drifting temperature in 5 cases.
+- **C-MAPSS:** the gain over mean fleet life is clear. The mean error is 24
+  cycles, against 34. It's weak for engines with more than 100 cycles left
+  (8/20).
+- **TEP:** IDV4, IDV11 and IDV14 show step, variance increase and oscillation
+  again, in one independent run each and in all three 8-hour windows. But the
+  pattern of `XMV10` alone doesn't name the fault: IDV1 also shows a step, and
+  IDV7 and IDV13 a variance increase. In the normal run 3 of 52 signals count
+  as changed.
+- **These cases are now seen.** If a tool is tuned on them, they stop being a
+  fair check.
+
+**Read these numbers with care**
+
+- **Small samples.** One or two cases more or less is noise.
+- **v4 had no foundation models.** Its logs say `foundation`, but the worker
+  containers had stopped before the run started. Steel and C-MAPSS are the
+  affected tasks that use forecasts. The v3 forecast run did have them.
+- **Don't use the v3 logs for TEP, SKAB, C-MAPSS and steel.** The KIT quota
+  (2000 requests a day) ran out: 4 of 10 TEP cases and all cases of the other
+  three have no real answer. Use v4.
+
+**What we learned**
+
+- **No proven advantage yet.** In the one direct comparison (15 dosing cases,
+  Inspect's agent), all tools got 7/15 and basic viewing tools 9/15. In the
+  forecasting eval, foundation and classical models tied at 9/14.
+- **The harness matters.** With the same tools, pi got 11/15 and Inspect's
+  built-in agent 7/15.
+- **A well-matched tool settles the case.** CWRU is the clear example.
+- **On two benchmarks the agent didn't beat a one-line rule.** Steel: 2/8
+  against 3/8 for "same weekday last week". C-MAPSS: 3/8, the same as mean
+  fleet life.
+- **Finding a fault is easier than naming it.** On TEP, a T² check against a
+  normal run detects all 9 faults and clears the normal run. The onset is
+  within 0.35 h for 6 of 9.
+- **Slow drift hides real faults.** On SKAB, drifting temperatures made the
+  detectors flag almost the whole experiment. Picking the right signal first
+  helps.
+- **The tool interface cost calls.** Roughly one in six agent calls returned an
+  error. The main reason was ours: `mat remote-tools`, where pi looks up the
+  tools, didn't show their arguments. Unknown arguments were also dropped
+  silently, so some results were for a different window than the agent asked
+  for. Fixed on 2026-12-02. Replaying 1123 logged calls: rejected calls 190 → 93,
+  silently misread calls 17 → 0. The remaining ones guess argument names and now
+  get the correct usage back.
+- **One tool call could take down the server.** `find_similar` on vibration data
+  needed more than 1.5 GB, and several CWRU cases lost the server during such
+  calls. Memory is now capped, and the server restarts by itself in pi's
+  container.
+- **The data isn't fully behind the tools in pi.** Commands touching the raw CSV
+  appear in 18 of 27 dosing cases.
+
+**Weak spots by case type** (v3): `double_fault` 0/3, `water_step` 0/3,
+`analyser_bias` 1/3, `intermittent_pump` 1/3, maintenance-day energy 0/2, early
+warning for pump wear 0/4, and for slow wear when an alert was due 0/2.
+
+## What's open
+
+In this order:
+
+1. **Rerun the agent** with the new tools, the fixed interface (`pi:v6`) and
+   running workers. Make the eval stop if a worker is missing.
+2. **Answer the main question: does the toolbox help?** Compare no tools, Python
+   only, classical tools and foundation models, with more cases and repeats.
+   For this, pi must not be able to read the raw data in the tool conditions.
+3. **Fix the weak spots** above.
+4. **Later:** pilot data, plant rules (`check_constraints`), long-term memory,
+   agent-as-a-tool, and Laya as a decision step. Details in [PLAN.md](PLAN.md).
+
+Done on 2026-12-02: the fresh-case check and the tool interface.
+
+**Not verified yet:** the standalone tool-server image, and opencode end to end
+in a container.
+
+## Quick start (local)
+
+```bash
+uv sync --extra plot                    # add --extra tsfm for Chronos-2 (pulls torch)
+uv run python examples/make_examples.py data
+uv run pytest -q
+```
+
+```bash
+uv run mat datasets
+uv run mat relation dosing_sensor_drift/FT_B dosing_sensor_drift/SC_B --reference-end 0.9
+uv run mat-mcp                          # MCP over stdio
+uv run mat-mcp --http --port 8000       # MCP over HTTP at /mcp
+MAT_URL=http://localhost:8000/mcp uv run mat call describe_series '{"series": "energy/power_kw"}'
+```
+
+Env vars: `MAT_WORKERS` (e.g. `chronos2=http://localhost:8101,tirex2=...`),
+`MAT_ALLOW_RESTRICTED` (1), `MAT_AUTO_ORDER`, `MAT_DATA_DIR` (default `./data`), `MAT_RESULTS_DIR` (`./results`),
+`MAT_MAX_CHARS` (8000), `MAT_DEVICE` (`cpu`), `MAT_CHRONOS_MODEL`
+(`amazon/chronos-2`), `MAT_URL` (for `mat call`).
 
 ## Foundation models
 
@@ -85,7 +304,7 @@ Not included: TimesFM 3.0 and Moirai 2.0, whose licenses are non-commercial.
 
 | Task | Tool | Use | Why |
 |---|---|---|---|
-| Short-term forecast of a sensor or KPI | `forecast` | any foundation model; check with `backtest_compare` | All four working models had MASE 0.40–0.46 on the energy example, against 1.67 (seasonal naive) and 2.04 (ETS) |
+| Short-term forecast of a sensor or KPI | `forecast` | any foundation model; check with `backtest_compare` | Four of the models had MASE 0.40–0.46 on the energy example, against 1.67 (seasonal naive) and 2.04 (ETS) |
 | Forecast that depends on a known plan (shifts, recipes, setpoints, maintenance) | `forecast(future_covariates=[...])` | **TiRex-2**, **Timestral**, then Chronos-2 | Next-day energy on a planned maintenance stop: +18–34 % error with the plan, against over +120 % without it |
 | Weekly patterns from hourly data | `forecast` | any foundation model | On Saturdays, seasonal naive and ETS err by +49–87 %, foundation models by −9 to +8 % |
 | Calibrated uncertainty (alarms, safety margins) | `forecast`, `detect_anomalies(method="forecast_band")` | **TiRex-2**, **Toto 2** | Closest to nominal interval coverage; Chronos-2 bands were narrower than nominal |
@@ -97,27 +316,6 @@ Not included: TimesFM 3.0 and Moirai 2.0, whose licenses are non-commercial.
 
 These numbers come from our synthetic examples, so treat them as hypotheses to
 re-check on pilot data with `backtest_compare`.
-
-## Quick start (local)
-
-```bash
-uv sync --extra plot                    # add --extra tsfm for Chronos-2 (pulls torch)
-uv run python examples/make_examples.py data
-uv run pytest -q
-```
-
-```bash
-uv run mat datasets
-uv run mat relation dosing_sensor_drift/FT_B dosing_sensor_drift/SC_B --reference-end 0.9
-uv run mat-mcp                          # MCP over stdio
-uv run mat-mcp --http --port 8000       # MCP over HTTP at /mcp
-MAT_URL=http://localhost:8000/mcp uv run mat call describe_series '{"series": "energy/power_kw"}'
-```
-
-Env vars: `MAT_WORKERS` (e.g. `chronos2=http://localhost:8101,tirex2=...`),
-`MAT_ALLOW_RESTRICTED` (1), `MAT_AUTO_ORDER`, `MAT_DATA_DIR` (default `./data`), `MAT_RESULTS_DIR` (`./results`),
-`MAT_MAX_CHARS` (8000), `MAT_DEVICE` (`cpu`), `MAT_CHRONOS_MODEL`
-(`amazon/chronos-2`), `MAT_URL` (for `mat call`).
 
 ## Docker
 
@@ -143,9 +341,11 @@ Harness files:
   an optional subagent that only sees the `mat_*` tools and returns a short
   finding, which keeps the main agent's context small.
 
-## Evaluation (Inspect AI)
+## Running the evaluation (Inspect AI)
 
-The eval is root-cause diagnosis on blind incidents from the dosing line. It
+### Diagnosis eval
+
+Root-cause diagnosis on blind incidents from the dosing line. It
 follows the SUPSI setup (one tool server per incident, no run names, answer key
 outside the sandbox), but uses our own generated data.
 
@@ -156,6 +356,10 @@ outside the sandbox), but uses our own generated data.
 | `sensor_drift` | concentrate flow meter reads up to +20 % high; it looks perfect | `ft_b` |
 | `pump_wear` | concentrate pump loses capacity, then saturates | `pump_b` |
 | `concentrate_offspec` | weaker concentrate batch; no sensor sees it directly | `tank_b` |
+| `stuck_sensor` | the concentrate flow meter freezes at a low reading | `ft_b` |
+| `analyser_bias` | the concentration analyser reads up to 1.2 °Bx too low | `at_f2` |
+| `intermittent_pump` | the concentrate pump repeatedly loses half its capacity for about 3 min | `pump_b` |
+| `double_fault` | `sensor_drift` and `concentrate_offspec` together | `ft_b` and `tank_b` |
 
 The agent gets the same complaint for every incident. It must end with
 `ROOT CAUSE ELEMENT: <id>`. The scorer reports `correct` (accuracy),
@@ -190,7 +394,7 @@ Inspect (`openai-api/llm/...`), opencode and pi.
 
 ```bash
 uv sync --extra eval --extra plot
-uv run python evals/make_incidents.py                      # 5 runs x 3 seeds -> evals/build/
+uv run python evals/make_incidents.py                      # 9 runs x 3 seeds -> evals/build/
 set -a; source .env; set +a
 uv run inspect eval evals/dosing_task.py --model openai-api/llm/$LLM_MODEL            # pi, all tools
 uv run inspect eval evals/dosing_task.py --model openai-api/llm/$LLM_MODEL -T harness=inspect -T condition=primitives
@@ -237,10 +441,10 @@ download it once into `benchmarks/raw/` (git-ignored, not redistributed):
 
 | Benchmark | Source (size, license) | Task | Scoring | Tools it exercises |
 |---|---|---|---|---|
-| Tennessee Eastman (`tep_diagnosis`) | Braatz TEP data, GitHub mirror camaramm/tennessee-eastman-profBraatz (4.5 MB) | Which of 9 faults (or none), since when; a separate normal run is the reference | exact fault id | `detect_anomalies(reference_series=...)`, `compare_windows`, `relation_check` |
+| Tennessee Eastman (`tep_diagnosis`) | Braatz TEP data, GitHub mirror camaramm/tennessee-eastman-profBraatz (4.5 MB) | Which of 9 faults (or none), since when; a separate normal run is the reference | exact fault id | `detect_anomalies(reference_series=...)`, `compare_windows`, `characterize_change` |
 | SKAB (`skab_anomaly`) | GitHub waico/SKAB (5 MB zip, GPL-3.0) | When is the anomaly, given an earlier labelled experiment (cropped at random) | interval IoU ≥ 0.5 | `classify_window`, `find_similar`, `detect_change_points` |
 | CWRU bearings (`cwru_bearing`) | engineering.case.edu files 97/105/118/130 (4 × 3–4 MB) | Bearing condition of an unknown 1 s recording, from labelled reference recordings | exact class | `classify_window` (kurtosis and crest factor features) |
-| NASA C-MAPSS FD001 (`cmapss_rul`) | NASA PHM S3 (12 MB) | Remaining cycles of an engine; run-to-failure fleet histories for reference | abs. error ≤ 20 cycles | trend and change-point tools (no dedicated RUL tool yet) |
+| NASA C-MAPSS FD001 (`cmapss_rul`) | NASA PHM S3 (12 MB) | Remaining cycles of an engine; run-to-failure fleet histories for reference | abs. error ≤ 20 cycles | `estimate_rul` |
 | UCI steel industry energy (`steel_energy`) | UCI dataset 851 (0.5 MB, CC BY 4.0) — **real data** | Next-day kWh with the calendar known ahead | rel. error ≤ 10 % | `forecast` with covariates, `backtest_compare` |
 
 ```bash
@@ -248,12 +452,36 @@ uv run python -I benchmarks/build_benchmarks.py           # -> benchmarks/build/
 uv run inspect eval evals/benchmark_tasks.py@tep_diagnosis --model openai-api/llm/$LLM_MODEL
 ```
 
-Tool-level checks without an LLM:
-- **CWRU:** `classify_window` gets 8/8.
-- **TEP:** `detect_anomalies` with a normal run as reference flags 0–3 % of the
-  normal case and detects every fault at about 8 h (the true onset). The top
-  contributors are physically plausible, e.g. the cooling-water faults point at
-  the cooling-water valve.
+### Run everything, and the tool-only baseline
+
+[scripts/run_evals.sh](scripts/run_evals.sh) runs tasks with pi and prints the
+summary. Run one task at a time because of the KIT quota (below). **Check first that the workers are running**
+(`docker ps`); the eval doesn't check this itself.
+
+```bash
+PARALLEL=1 INSPECT_OPTS="--max-samples 1" scripts/run_evals.sh v5 evals/benchmark_tasks.py@skab_anomaly
+```
+
+To use the pi image with the new tools and the fixed interface, set
+`MAT_PI_IMAGE=model-as-a-tool/pi:v6` or rebuild `pi:latest`. (`v5` has the new
+tools but not the interface fixes.)
+
+**KIT quota.** It counts requests, not tokens ("Daily request quota exceeded:
+2,003 / 2,000 requests"). A case takes 9–17 LLM requests, and one pass over all
+seven tasks (87 cases) about 1150, without retries.
+
+The tool-only baseline calls the tools directly, without an LLM or any KIT
+requests. It separates "the tool can't do it" from "the agent didn't use it
+well":
+
+```bash
+uv run --extra eval python evals/tool_baseline.py            # all benchmarks
+uv run --extra eval python evals/tool_baseline.py skab cwru  # only some
+
+# held-out cases
+uv run --extra eval python -I benchmarks/build_benchmarks.py --fresh
+MAT_BENCH_BUILD=benchmarks/build_fresh uv run --extra eval python evals/tool_baseline.py
+```
 
 ## Bringing your own data: `register_dataset`
 
@@ -288,33 +516,3 @@ Example data (`examples/make_examples.py`):
   with a drifting flow meter or a wearing pump. Modelled on the SUPSI toy case,
   generated independently.
 - **energy**: hourly machine power with a shift pattern.
-
-## Status and roadmap
-
-Verified:
-
-- The 14 tests pass, including a real MCP stdio round trip.
-- The HTTP transport and `mat call`, including plot images, work.
-- Chronos-2 beats ETS and seasonal naive on the energy example (MASE 0.41 vs 1.87).
-
-Not yet verified:
-
-- The Docker builds.
-- The opencode config, skill and subagent paths inside the containers.
-
-Next:
-
-1. **Evaluation**: run the dosing eval on real models; add Tennessee Eastman as a second task,
-   matching the SUPSI setup. Compare raw tools (`series` + `python`), these
-   high-level tools, and the ts-analyst subagent.
-2. **Models**: GPU workers on a KIT node; embeddings for the other workers;
-   multivariate targets; TimesFM covariates (JAX path).
-3. **Few-shot**: TabPFN as the classifier in `classify_window`; check the
-   embedding methods on real labelled incidents.
-4. **Prognostics and optimisation**: `estimate_rul` (GP with a trend kernel),
-   `soft_sensor`, `suggest_next_setpoint` (BoTorch).
-5. **T4.3**: `check_constraints(action)` over rules from the plant graph,
-   optionally enforced by the harness rather than left to the LLM.
-6. **Agent-as-a-tool**: `analyze(question, data_refs)` runs a small dedicated
-   agent loop inside the server and returns a verdict. It's an ablation arm
-   next to the plain tools.

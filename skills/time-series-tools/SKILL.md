@@ -22,7 +22,10 @@ report uncertainty, and store results with provenance (`result_id`).
   mat call detect_anomalies '{"series": ["line2/SC_B", "line2/FT_B"], "method": "hotelling_t2", "reference_end": "0.9"}'
   ```
 
-  `mat remote-tools` lists every tool with its full description.
+  **Look up the arguments before the first call; don't guess them.**
+  `mat remote-tools` lists every tool with its arguments,
+  `mat remote-tools compare_windows` explains one tool. Unknown arguments are
+  rejected with the correct usage.
 
 Times are ISO timestamps or plain numbers (e.g. hours), matching the dataset.
 Windows default sensibly: reference = first 25% of data, test = the rest.
@@ -37,8 +40,12 @@ Windows default sensibly: reference = first 25% of data, test = the rest.
 | Is something abnormal, and since when? | `detect_anomalies` (`zscore` per signal, `hotelling_t2` / `isolation_forest` across signals, `forecast_band` with a foundation model) |
 | When did the regime change? Slow drift or wear? | `detect_change_points` (`kind`: `mean`, `mean_var`, `slope`) |
 | What changed between normal and now? | `compare_windows` |
+| *How* did each signal change (step, drift, noisier, oscillating, sticking)? Tell similar faults apart | `characterize_change` (start at the onset, normal run as reference) |
 | Which signal is lying / which part is at fault? | `relation_check` (target vs the inputs that drive it; `model`: `linear` or `gp`) |
 | Does A lead B? | `lagged_correlation` |
+| How long until it fails? (run-to-failure histories of similar units exist) | `estimate_rul` |
+| A signal gets noisier rather than shifting (vibration) | `detect_anomalies(feature="rolling_std")` |
+| Was it a real change or just drifting anyway? | `compare_windows` → `effect_vs_trend` |
 | What happens next? Will it cross a limit? | `list_models`, `backtest_compare` first, then `forecast` |
 | Does a known plan matter (shifts, setpoints, maintenance)? | `forecast(..., future_covariates=["ds/plan"])` with a model that has `covariates: true` (tirex2, timestral, chronos2) |
 | "It looked like this last Tuesday" | `find_similar` (query window = the user's example) |

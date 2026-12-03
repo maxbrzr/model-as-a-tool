@@ -18,6 +18,7 @@ import typer
 from . import core
 from .backends import list_backends
 from .core.results import compact
+from .usage import usage
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help=__doc__)
 Opt = Optional
@@ -102,11 +103,12 @@ def backtest(series: str, horizon: int, model: Opt[list[str]] = None, n_windows:
 def anomalies(series: list[str], method: str = "zscore", reference_start: Opt[str] = None,
               reference_end: Opt[str] = None, start: Opt[str] = None, end: Opt[str] = None,
               threshold: Opt[float] = None, min_run: int = 3, model: str = "auto",
-              resample_every: Opt[float] = None, reference_series: Opt[list[str]] = None):
+              resample_every: Opt[float] = None, reference_series: Opt[list[str]] = None,
+              feature: str = "value", window: int = 20):
     """Anomalous periods vs a reference window (or a separate reference run)."""
     _print(core.detect_anomalies, refs=series, method=method, reference_start=reference_start,
            reference_end=reference_end, reference_series=reference_series, start=start, end=end, threshold=threshold, min_run=min_run,
-           model=model, resample_every=resample_every)
+           model=model, resample_every=resample_every, feature=feature, window=window)
 
 
 @app.command()
@@ -122,6 +124,22 @@ def compare(series: list[str], a_start: str = typer.Option(...), a_end: str = ty
             b_start: str = typer.Option(...), b_end: str = typer.Option(...)):
     """Window A vs window B statistics."""
     _print(core.compare_windows, refs=series, a_start=a_start, a_end=a_end, b_start=b_start, b_end=b_end)
+
+
+@app.command()
+def signature(series: list[str], start: Opt[str] = None, end: Opt[str] = None,
+              reference_start: Opt[str] = None, reference_end: Opt[str] = None,
+              reference_series: Opt[list[str]] = typer.Option(None), top: int = 10):
+    """How each signal changed vs a reference: step, drift, variance, oscillation, stick-slip."""
+    _print(core.characterize_change, refs=series, start=start, end=end, reference_start=reference_start,
+           reference_end=reference_end, reference_series=reference_series, top=top)
+
+
+@app.command()
+def rul(unit: str, fleet: list[str], signals: Opt[list[str]] = typer.Option(None), smooth: int = 10,
+        cap: Opt[int] = None, window: int = 30):
+    """Remaining useful life from run-to-failure fleet datasets."""
+    _print(core.estimate_rul, unit=unit, fleet=fleet, signals=signals, smooth=smooth, cap=cap, window=window)
 
 
 @app.command()
@@ -156,8 +174,8 @@ def classify(series: list[str], examples: str = typer.Option(..., help='JSON lis
            method=method)
 
 
-def _remote(url: str, tool: str | None, args: dict):
-    """Call a tool on a running MCP server (streamable HTTP)."""
+def _remote(url: str, tool: str | None, args: dict, about: str | None = None):
+    """Call a tool on a running MCP server (streamable HTTP); tool=None lists the tools."""
     import anyio
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
@@ -166,8 +184,14 @@ def _remote(url: str, tool: str | None, args: dict):
         async with streamable_http_client(url) as streams, ClientSession(streams[0], streams[1]) as s:
             await s.initialize()
             if tool is None:
-                return {"tools": [{"name": t.name, "description": t.description}
-                                  for t in (await s.list_tools()).tools]}
+                tools = (await s.list_tools()).tools
+                if about:
+                    hit = [t for t in tools if t.name == about]
+                    if not hit:
+                        raise ValueError(f"no tool {about!r}; tools: {', '.join(t.name for t in tools)}")
+                    return {"usage": usage(about, hit[0].input_schema), "description": hit[0].description}
+                return {"tools": [usage(t.name, t.input_schema) for t in tools],
+                        "details": "mat remote-tools <tool>"}
             res = await s.call_tool(tool, args)
             out = []
             for c in res.content:
@@ -186,16 +210,26 @@ def _remote(url: str, tool: str | None, args: dict):
                     out.append({"image_path": f.name, "mime_type": c.mime_type})
             return out[0] if len(out) == 1 else out
 
-    return anyio.run(run)
+    try:
+        return anyio.run(run)
+    except BaseExceptionGroup as group:  # anyio wraps the real error; show that one
+        exc: BaseException = group
+        while isinstance(exc, BaseExceptionGroup):
+            exc = exc.exceptions[0]
+        if "connect" in f"{type(exc).__name__} {exc}".lower():
+            raise RuntimeError(f"tool server at {url} is not reachable ({exc}). It may be restarting after a "
+                               "crash: wait a few seconds and retry with a smaller window") from group
+        raise exc from group
 
 
 DEFAULT_URL = "http://localhost:8000/mcp"
 
 
 @app.command("remote-tools")
-def remote_tools(url: str = typer.Option(DEFAULT_URL, envvar="MAT_URL")):
-    """List the tools of a running MCP tool server."""
-    _print(lambda: _remote(url, None, {}))
+def remote_tools(tool: Opt[str] = typer.Argument(None, help="show one tool in full"),
+                 url: str = typer.Option(DEFAULT_URL, envvar="MAT_URL")):
+    """List the tools of a running MCP tool server with their arguments, or describe one tool."""
+    _print(lambda: _remote(url, None, {}, about=tool))
 
 
 @app.command("call")

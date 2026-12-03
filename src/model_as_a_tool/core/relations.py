@@ -13,8 +13,28 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .data import SeriesRef, fmt_time, get_frame, get_series, median_dt, parse_time, series_meta
+from .data import SeriesRef, fmt_time, get_frame, given, get_series, median_dt, parse_time, series_meta
 from .results import save_result
+
+
+def _x(idx: pd.Index) -> np.ndarray:
+    return (idx.asi8 / 1e9) if isinstance(idx, pd.DatetimeIndex) else np.asarray(idx, dtype=float)
+
+
+def _trend_effect(a: pd.Series, b: pd.Series) -> dict[str, Any]:
+    """B against A's own linear trend extrapolated into B: separates a real change from a signal that
+    was drifting anyway (e.g. a slowly warming temperature)."""
+    if len(a) < 10:
+        return {}
+    xa, xb = _x(a.index), _x(b.index)
+    slope, icpt = np.polyfit(xa - xa[0], a.values, 1)
+    resid_sd = float(np.std(a.values - (slope * (xa - xa[0]) + icpt))) or np.nan
+    # Extrapolate at most one A-length ahead; beyond that a straight line means little.
+    span = xa[-1] - xa[0]
+    xb_c = np.minimum(xb - xa[0], 2 * span) if span > 0 else xb - xa[0]
+    pred = slope * xb_c + icpt
+    eff = float(np.mean(b.values - pred) / resid_sd) if np.isfinite(resid_sd) else None
+    return {"effect_vs_trend": eff}
 
 
 def compare_windows(refs: list[str], a_start, a_end, b_start, b_end) -> dict[str, Any]:
@@ -31,7 +51,9 @@ def compare_windows(refs: list[str], a_start, a_end, b_start, b_end) -> dict[str
                "mean_A": float(a.mean()), "mean_B": float(b.mean()), "delta": float(b.mean() - a.mean()),
                "rel_change_pct": float(100 * (b.mean() - a.mean()) / abs(a.mean())) if a.mean() else None,
                "effect_size": float((b.mean() - a.mean()) / sd) if np.isfinite(sd) else None,
-               "std_A": float(a.std()), "std_B": float(b.std())}
+               "std_A": float(a.std()), "std_B": float(b.std()),
+               "std_ratio": float(b.std() / a.std()) if a.std() else None,
+               **_trend_effect(a, b)}
         if "normal" in meta:
             row["normal"] = meta["normal"]
             row["B_vs_normal"] = float(b.mean() - meta["normal"])
@@ -39,7 +61,10 @@ def compare_windows(refs: list[str], a_start, a_end, b_start, b_end) -> dict[str
     ok = [r for r in rows if r.get("effect_size") is not None]
     ok.sort(key=lambda r: -abs(r["effect_size"]))
     return {"window_A": [a_start, a_end], "window_B": [b_start, b_end],
-            "note": "effect_size = (mean_B - mean_A) / std_A; |effect| > 3 is a strong change.",
+            "note": "effect_size = (mean_B - mean_A) / std_A; |effect| > 3 is a strong change. "
+                    "effect_vs_trend: B vs A's own trend extrapolated (small while effect_size is large = "
+                    "the signal was drifting anyway, likely not the cause). std_ratio > 2: B is much "
+                    "noisier (use detect_anomalies feature='rolling_std').",
             "series": ok + [r for r in rows if r.get("effect_size") is None]}
 
 
@@ -90,7 +115,7 @@ def relation_check(target: str, inputs: list[str], reference_start=None, referen
         ref, test = df.iloc[:cut], df.iloc[cut:]
     else:
         ref = df.loc[parse_time(reference_start, idx): parse_time(reference_end, idx)]
-        test = df.loc[parse_time(start, idx): parse_time(end, idx)] if (start or end) else df.loc[ref.index[-1]:].iloc[1:]
+        test = df.loc[parse_time(start, idx): parse_time(end, idx)] if given(start, end) else df.loc[ref.index[-1]:].iloc[1:]
     if len(ref) < 10 or len(test) < 2:
         raise ValueError(f"Reference ({len(ref)}) or test ({len(test)}) window too small")
 

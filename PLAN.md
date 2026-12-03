@@ -1,13 +1,14 @@
 # Plan: model-as-a-tool (euroFMX WP4, T4.2/T4.3)
 
 What we have, what's missing for each goal in [TODOS.md](TODOS.md), and what to
-do next. The results quoted here are from runs on 2026-11-30 with
+do next. The README has the overview and the latest benchmark results. The results
+quoted here are from runs on 2026-11-30 with
 `kit.deepseek-v4-flash` (KIT KI-Toolbox). They're small samples, so read them
 as signals, not conclusions.
 
 ## Current state (short)
 
-- **Tool server:** 17 tools behind MCP and a CLI (`mat` / `mat call`). Data
+- **Tool server:** 19 tools behind MCP and a CLI (`mat` / `mat call`). Data
   stays on the server, and the agent refers to signals as `dataset/column`.
 - **Foundation models:** each runs in its own CPU worker container. The weights
   are cached once in the Docker volume `mat-hf-cache`.
@@ -20,6 +21,8 @@ as signals, not conclusions.
   - [evals/dosing_task.py](evals/dosing_task.py): diagnosis
   - [evals/forecast_task.py](evals/forecast_task.py): forecasting and early
     warning
+  - [evals/benchmark_tasks.py](evals/benchmark_tasks.py): five public benchmarks
+  - [evals/tool_baseline.py](evals/tool_baseline.py): the tools alone, no LLM
 
 ---
 
@@ -237,3 +240,32 @@ answers the third TODO directly.
   models (`-T images=true` re-enables it in the Inspect harness).
 - **Consortium:** check the consortium agreement (section 9.8) on using coding
   agents, and agree the repository location (GitLab) with SUPSI.
+- **Decision model as a `decide` step (Laya, later, experiment only):** see below.
+
+### Idea: Laya as a decision step (noted 2026-12-02, not started)
+
+[Laya](https://huggingface.co/convaiinnovations/laya) is an open-weight
+(Apache 2.0) decision model, 322–421M parameters, that runs locally, also on
+CPU. It takes a state (text or JSON) and a question with fixed options, and
+returns a probability per option. [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
+is the proprietary counterpart: hosted API only, so plant data would leave the
+site. Laya's server offers a Jev-compatible API.
+
+- **Not for raw signals.** Neither model's documentation mentions time series,
+  so they don't replace the workers or the embeddings in `classify_window`.
+- **Possible place:** after the tools. Tool findings (e.g. from
+  `characterize_change`: "XMV10 oscillation, period 11") plus a list of possible
+  faults go in, and fault probabilities come out. Low confidence can trigger
+  "ask the operator". It would run as its own container, like the model workers.
+- **Expected effort:** the model card calls Laya a base to specialise, not a
+  zero-shot engine (0.362 against a 0.461 majority baseline on its own
+  benchmark). It also ships overconfident. So it needs fine-tuning and
+  recalibration, with labelled incidents from the dosing simulator. All
+  published numbers are the author's own.
+- **Test:** on held-out simulated incidents with the same tool output, compare
+  (a) logistic regression or gradient boosting on the numeric features,
+  (b) fine-tuned Laya, (c) the LLM agent on a subset. Add Laya only if it
+  clearly beats (a). Its likely advantage is fault lists or descriptions that
+  change from plant to plant.
+- **Done first (2026-12-02):** the SKAB recipe and the `characterize_change`
+  rules were checked on fresh cases; results are in the README.

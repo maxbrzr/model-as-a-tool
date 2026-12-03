@@ -14,6 +14,16 @@ tool server can see, plus an entry in answer_key.json next to the folders.
 
     uv run python -I benchmarks/build_benchmarks.py            # all, default seeds
     uv run python -I benchmarks/build_benchmarks.py tep cwru   # some
+    uv run python -I benchmarks/build_benchmarks.py --fresh    # held-out cases -> benchmarks/build_fresh/
+
+--fresh builds cases that share nothing with the default ones where the raw data allows it, to check
+tools that were tuned on the default cases (which must be built first):
+  tep     the separate "training" simulation runs d01.dat..d14.dat (fault active from the start), and
+          the unused second day of the normal run
+  skab    every recording not used as incident in the default cases
+  cwru    new crops, but of the same four recordings (not independent)
+  cmapss  all other FD001 test engines, with a different fleet
+  steel   other days
 """
 
 from __future__ import annotations
@@ -31,6 +41,14 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "benchmarks" / "raw"
 BUILD = ROOT / "benchmarks" / "build"
+FRESH = ROOT / "benchmarks" / "build_fresh"
+
+
+def _default_key(name: str) -> list[dict]:
+    f = BUILD / name / "answer_key.json"
+    if not f.exists():
+        raise SystemExit(f"{f} missing: build the default cases first, --fresh must exclude them")
+    return json.loads(f.read_text())
 
 
 def _write_case(out: Path, cid: str, datasets: dict[str, tuple[pd.DataFrame, dict]]) -> str:
@@ -93,7 +111,7 @@ def _tep_frame(arr: np.ndarray) -> pd.DataFrame:
     return df
 
 
-def build_tep(out: Path, hours: float = 24.0) -> None:
+def build_tep(out: Path, hours: float = 24.0, fresh: bool = False) -> None:
     src = next(RAW.glob("tep/*/"))
     meta_series = {f"XMEAS{i + 1}": {"description": d} for i, d in enumerate(TEP_XMEAS)}
     meta_series |= {f"XMV{i + 1}": {"description": d} for i, d in enumerate(TEP_XMV)}
@@ -108,9 +126,13 @@ def build_tep(out: Path, hours: float = 24.0) -> None:
     choices = "; ".join(f"{k} = {v}" for k, v in TEP_FAULTS.items())
     for i, f in enumerate(faults):
         num = 0 if f == "none" else int(f[3:])
-        arr = np.loadtxt(src / f"d{num:02d}_te.dat")
-        df = _tep_frame(arr)
-        df = df[df["time"] < hours]
+        if not fresh:
+            df = _tep_frame(np.loadtxt(src / f"d{num:02d}_te.dat"))
+            df = df[df["time"] < hours]
+        elif num == 0:  # second day of the normal test run; the default cases use the first
+            df = _tep_frame(np.loadtxt(src / "d00_te.dat")[round(hours / 0.05):])
+        else:  # independent simulation run, fault active from the first sample
+            df = _tep_frame(np.loadtxt(src / f"d{num:02d}.dat"))
         cid = f"tep_{i:02d}"
         meta = {"description": "Tennessee Eastman process, current run. Time in hours, one sample every "
                                "3 minutes.", "series": meta_series}
@@ -122,7 +144,7 @@ def build_tep(out: Path, hours: float = 24.0) -> None:
              "End with the lines:\nFAULT: <one id from the list>\nONSET: <time in hours> | none")
         key.append({"id": cid, "benchmark": "tep", "question": q, "sha256": sha, "variant": f,
                     "scoring": "choice", "answer_field": "FAULT", "truth": f,
-                    "extra": {"onset_h": None if f == "none" else 8.0}})
+                    "extra": {"onset_h": None if f == "none" else 0.0 if fresh else 8.0}})
     _finish(out, key)
 
 
@@ -148,7 +170,28 @@ def _skab(path: Path) -> pd.DataFrame:
     return d
 
 
-def build_skab(out: Path, per_group: dict[str, int] | None = None, seed: int = 3) -> None:
+def _skab_fresh_pairs(base: Path, group: str, rng: random.Random) -> list[tuple[Path, Path]]:
+    """(example, incident) for every incident not in the default cases. The example is an earlier recording,
+    one that the default cases did not use at all if there is one."""
+    files = sorted((base / group).glob("*.csv"), key=lambda p: int(p.stem))
+    start = {f: _skab(f)["datetime"].min() for f in files}
+    rows = [r for r in _default_key("skab") if r["variant"].startswith(group + "/")]
+    incidents = {r["variant"].split("/")[1] for r in rows}
+    examples = {f.stem for f in files for r in rows if f"({start[f]:%Y-%m-%d %H:%M:%S} to" in r["question"]}
+    assert examples, f"default example recording of {group} not found"
+    used = incidents | examples
+    pairs = []
+    for f in files:
+        if f.stem in used:
+            continue
+        earlier = [g for g in files if start[g] < start[f]]
+        pool = [g for g in earlier if g.stem not in used] or earlier
+        if pool:
+            pairs.append((rng.choice(pool), f))
+    return pairs
+
+
+def build_skab(out: Path, per_group: dict[str, int] | None = None, seed: int = 3, fresh: bool = False) -> None:
     rng = random.Random(seed)
     per_group = per_group or {"valve1": 3, "valve2": 2, "other": 3}
     base = next(RAW.glob("skab/*/data"))
@@ -156,13 +199,16 @@ def build_skab(out: Path, per_group: dict[str, int] | None = None, seed: int = 3
                                                                     errors="ignore")
     key, i = [], 0
     for group, n in per_group.items():
-        files = sorted((base / group).glob("*.csv"), key=lambda p: int(p.stem))
-        picks = rng.sample(files, n + 1)
-        example_file, incidents = picks[0], picks[1:]
-        ex = _skab(example_file)
-        ex_lab = ex["anomaly"].fillna(0).values.astype(bool)
-        ex_start, ex_end = ex.loc[ex_lab, "datetime"].min(), ex.loc[ex_lab, "datetime"].max()
-        for f in incidents:
+        if fresh:
+            pairs = _skab_fresh_pairs(base, group, rng)
+        else:
+            files = sorted((base / group).glob("*.csv"), key=lambda p: int(p.stem))
+            picks = rng.sample(files, n + 1)
+            pairs = [(picks[0], f) for f in picks[1:]]
+        for example_file, f in pairs:
+            ex = _skab(example_file)
+            ex_lab = ex["anomaly"].fillna(0).values.astype(bool)
+            ex_start, ex_end = ex.loc[ex_lab, "datetime"].min(), ex.loc[ex_lab, "datetime"].max()
             d = _skab(f)
             # random crop so the anomaly is not always in the middle of the recording
             lab = d["anomaly"].fillna(0).values.astype(bool)
@@ -203,9 +249,12 @@ CWRU_FILES = {"normal": 97, "inner_race": 105, "ball": 118, "outer_race": 130}
 FS = 12_000
 
 
-def build_cwru(out: Path, seg_s: float = 1.0, n_per_label: int = 2, seed: int = 4) -> None:
+def build_cwru(out: Path, seg_s: float = 1.0, n_per_label: int = 2, seed: int = 4,
+               fresh: bool = False) -> None:
     import scipy.io as sio
 
+    if fresh:
+        n_per_label, seed = 10, 104
     rng = random.Random(seed)
     sig = {}
     for label, num in CWRU_FILES.items():
@@ -266,7 +315,8 @@ def _cmapss(path: Path) -> pd.DataFrame:
     return pd.read_csv(path, sep=r"\s+", header=None, names=cols)
 
 
-def build_cmapss(out: Path, n_cases: int = 8, n_fleet: int = 6, seed: int = 5) -> None:
+def build_cmapss(out: Path, n_cases: int = 8, n_fleet: int = 6, seed: int = 5,
+                 fresh: bool = False) -> None:
     rng = random.Random(seed)
     base = RAW / "cmapss" / "data"
     train, test = _cmapss(base / "train_FD001.txt"), _cmapss(base / "test_FD001.txt")
@@ -278,13 +328,19 @@ def build_cmapss(out: Path, n_cases: int = 8, n_fleet: int = 6, seed: int = 5) -
     units = sorted(units, key=lambda u: rul[u - 1])
     picks = [units[int(k)] for k in np.linspace(0, len(units) - 1, n_cases)]
     fleet_units = rng.sample(sorted(train["unit"].unique()), n_fleet)
+    if fresh:
+        seen = {int(r["variant"].removeprefix("unit")) for r in _default_key("cmapss")}
+        assert seen == {int(p) for p in picks}, "default cmapss cases differ from this builder's"
+        picks = [u for u in units if int(u) not in seen]
+        others = sorted(set(train["unit"].unique()) - set(fleet_units))
+        fleet_units = None  # a new fleet per engine, none from the default fleet
     key = []
     for i, u in enumerate(picks):
         eng = test[test["unit"] == u].drop(columns=["unit"]).rename(columns={"cycle": "time"})
         ds = {"engine": (eng, {"description": "Turbofan engine in service (NASA C-MAPSS FD001, one operating "
                                               "condition, HPC degradation). Index = operating cycle.",
                                "series": series_meta})}
-        for j, fu in enumerate(fleet_units):
+        for j, fu in enumerate(fleet_units or rng.sample(others, n_fleet)):
             f = train[train["unit"] == fu].drop(columns=["unit"]).rename(columns={"cycle": "time"})
             ds[f"fleet_{j + 1:02d}"] = (f, {"description": "Another engine of the same type, recorded until "
                                                            "failure (its last cycle is the failure).",
@@ -305,7 +361,8 @@ def build_cmapss(out: Path, n_cases: int = 8, n_fleet: int = 6, seed: int = 5) -
 # --------------------------------------------------------------------------------------------
 
 
-def build_steel(out: Path, n_cases: int = 8, days_hist: int = 28, seed: int = 6) -> None:
+def build_steel(out: Path, n_cases: int = 8, days_hist: int = 28, seed: int = 6,
+                fresh: bool = False) -> None:
     rng = random.Random(seed)
     d = pd.read_csv(RAW / "uci_steel" / "Steel_industry_data.csv")
     d.columns = [c.strip().lstrip("﻿") for c in d.columns]
@@ -315,6 +372,8 @@ def build_steel(out: Path, n_cases: int = 8, days_hist: int = 28, seed: int = 6)
     days = pd.date_range(d["timestamp"].min().normalize() + pd.Timedelta(days=days_hist + 1),
                          d["timestamp"].max().normalize() - pd.Timedelta(days=3), freq="D")
     picks = sorted(rng.sample(list(days), n_cases))
+    if fresh:
+        picks = sorted(rng.sample([d_ for d_ in days if d_ not in picks], 60))
     key = []
     for i, day in enumerate(picks):
         # Usage_kWh at timestamp t is the energy of the 15 min ending at t
@@ -344,13 +403,14 @@ BUILDERS = {"tep": build_tep, "skab": build_skab, "cwru": build_cwru, "cmapss": 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("names", nargs="*", default=list(BUILDERS))
+    ap.add_argument("--fresh", action="store_true", help="held-out cases, into benchmarks/build_fresh")
     a = ap.parse_args()
     for name in a.names:
-        out = BUILD / name
+        out = (FRESH if a.fresh else BUILD) / name
         if out.exists():
             shutil.rmtree(out)
         (out / "cases").mkdir(parents=True)
-        BUILDERS[name](out)
+        BUILDERS[name](out, fresh=a.fresh)
 
 
 if __name__ == "__main__":

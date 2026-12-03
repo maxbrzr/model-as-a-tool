@@ -20,10 +20,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .data import fmt_time, get_frame, parse_time
+from .data import fmt_time, get_frame, given, parse_time
 from .results import save_result
 
 MAX_CANDIDATES = 20_000
+MAX_VALUES = 20_000_000  # values in all candidate windows together (160 MB); keeps the server alive
 
 
 def _znorm(w: np.ndarray) -> np.ndarray:
@@ -52,7 +53,7 @@ def _features(w: np.ndarray) -> np.ndarray:
 
 def _windows(df: pd.DataFrame, m: int, start=None, end=None, stride: int = 1):
     """Sliding windows of length m over [start, end]: (starts, array[n, n_series, m])."""
-    sub = df.loc[parse_time(start, df.index): parse_time(end, df.index)] if (start or end) else df
+    sub = df.loc[parse_time(start, df.index): parse_time(end, df.index)] if given(start, end) else df
     v = sub.values.T  # (n_series, T)
     if v.shape[1] < m:
         return sub.index[:0], np.empty((0, v.shape[0], m))
@@ -97,7 +98,8 @@ def find_similar(series: list[str], query_start, query_end, search_start=None, s
     q = _window(df, query_start, query_end)
     m = q.shape[1]
     n_total = max(len(df) - m + 1, 1)
-    stride = max(1, int(np.ceil(n_total / MAX_CANDIDATES)), m // 8 if method == "embedding" else 1)
+    stride = max(1, int(np.ceil(n_total / MAX_CANDIDATES)),
+                 int(np.ceil(n_total * m * len(series) / MAX_VALUES)), m // 8 if method == "embedding" else 1)
     starts, wins = _windows(df, m, search_start, search_end, stride)
     if len(wins) == 0:
         raise ValueError("Search range is shorter than the query window")

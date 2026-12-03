@@ -10,15 +10,19 @@ HTTP (for Docker / shared deployments):
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BeforeValidator, ValidationError
 
 from . import __version__, core
 from .backends import list_backends
 from .core.results import compact, load_result
+from .usage import usage
 
 MAX_CHARS = int(os.environ.get("MAT_MAX_CHARS", "8000"))
 
@@ -30,11 +34,49 @@ Prefer these tools over computing statistics yourself: they return calibrated
 uncertainty, reference-window comparisons and model provenance. Results with a
 result_id are stored and can be plotted (plot_series result_overlay=...).
 Typical flow: list_datasets -> describe_series / check_quality ->
-detect_anomalies / detect_change_points / compare_windows -> relation_check /
+detect_anomalies / detect_change_points / compare_windows -> characterize_change
+(how each signal moved) / relation_check /
 lagged_correlation to locate the cause -> forecast for what happens next.
 """
 
-mcp = MCPServer("model-as-a-tool", instructions=INSTRUCTIONS, version=__version__)
+# Agents pass 8.0 as often as "8.0", and "ds/x" as often as ["ds/x"]. Accept both.
+Time = str | float
+StrList = Annotated[list[str], BeforeValidator(lambda v: [v] if isinstance(v, str) else v)]
+OneStr = Annotated[str, BeforeValidator(lambda v: v[0] if isinstance(v, list) and len(v) == 1 else v)]
+
+
+class Server(MCPServer):
+    """MCPServer that rejects unknown arguments (the SDK drops them silently, so a misspelt window
+    would return a result for the wrong window) and answers bad calls with the tool's usage."""
+
+    async def call_tool(self, name, arguments, context=None):
+        tool = self._tool_manager.get_tool(name)
+        if tool is None:
+            close = difflib.get_close_matches(name, [t.name for t in self._tool_manager.list_tools()], 1)
+            raise ToolError(f"Unknown tool {name!r}." + (f" Did you mean {close[0]!r}?" if close else ""))
+        arguments = arguments or {}
+        known = tool.parameters.get("properties", {})
+        problems = []
+        for arg in arguments:
+            if arg not in known:
+                # shorter names often sit inside the guess: window_a_start -> a_start
+                close = ([k for k in known if sorted(k.split("_")) == sorted(arg.split("_"))]  # start_a -> a_start
+                         or [k for k in known if arg.endswith("_" + k)]
+                         or difflib.get_close_matches(arg, known, 1, cutoff=0.8))
+                problems.append(f"unknown argument {arg!r}" + (f" (did you mean {close[0]!r}?)" if close else ""))
+        problems += [f"missing argument {r!r}" for r in tool.parameters.get("required", []) if r not in arguments]
+        if not problems:
+            try:
+                return await super().call_tool(name, arguments, context)
+            except ToolError as exc:
+                if not isinstance(exc.__cause__, ValidationError):
+                    raise
+                problems = list(dict.fromkeys(
+                    f"argument {e['loc'][0]!r}: {e['msg']}" for e in exc.__cause__.errors() if e["loc"]))
+        raise ToolError(f"{name} was not run: {'; '.join(problems)}. Usage: {usage(name, tool.parameters)}")
+
+
+mcp = Server("model-as-a-tool", instructions=INSTRUCTIONS, version=__version__)
 
 
 def _run(fn: Callable[..., Any], **kwargs) -> dict[str, Any]:
@@ -48,6 +90,15 @@ def _run(fn: Callable[..., Any], **kwargs) -> dict[str, Any]:
         return {"truncated": True, "note": f"output over {MAX_CHARS} chars; narrow the window or "
                 "ask for fewer series", "preview": text[:MAX_CHARS]}
     return out
+
+
+def _run_each(fn: Callable[..., Any], series: str | list[str], **kwargs) -> dict[str, Any]:
+    """Single-series tools also accept a list and return one result per series."""
+    if isinstance(series, list) and len(series) != 1:
+        if not series:
+            return {"error": "ValueError: series is empty"}
+        return _run(lambda: {"results": {r: _run(fn, ref=r, **kwargs) for r in series}})
+    return _run(fn, ref=series if isinstance(series, str) else series[0], **kwargs)
 
 
 @mcp.tool()
@@ -74,21 +125,22 @@ def list_models() -> dict:
 
 
 @mcp.tool()
-def describe_series(series: str, start: str | None = None, end: str | None = None) -> dict:
+def describe_series(series: str | list[str], start: Time | None = None, end: Time | None = None) -> dict:
     """Summary statistics of one series: sampling, missing values, quantiles, trend,
     first-third vs last-third mean, and metadata (unit, normal value, limits)."""
-    return _run(core.describe_series, ref=series, start=start, end=end)
+    return _run_each(core.describe_series, series, start=start, end=end)
 
 
 @mcp.tool()
-def view_series(series: str, start: str | None = None, end: str | None = None, max_points: int = 60) -> dict:
+def view_series(series: str | list[str], start: Time | None = None, end: Time | None = None,
+                max_points: int = 60) -> dict:
     """Values of one series in a window, bucket-averaged (with min/max) to at most max_points (<=200) rows.
     Use for a quick look; use the analysis tools for conclusions."""
-    return _run(core.view_series, ref=series, start=start, end=end, max_points=max_points)
+    return _run_each(core.view_series, series, start=start, end=end, max_points=max_points)
 
 
 @mcp.tool()
-def plot_series(series: list[str], start: str | None = None, end: str | None = None,
+def plot_series(series: StrList, start: Time | None = None, end: Time | None = None,
                 title: str | None = None, result_overlay: str | None = None) -> Image | dict:
     """Plot one or more series (stacked) as a PNG. result_overlay: a forecast result_id to draw its band."""
     try:
@@ -99,17 +151,17 @@ def plot_series(series: list[str], start: str | None = None, end: str | None = N
 
 
 @mcp.tool()
-def check_quality(series: str, start: str | None = None, end: str | None = None) -> dict:
+def check_quality(series: str | list[str], start: Time | None = None, end: Time | None = None) -> dict:
     """Data-quality check: missing values, time gaps, flatlines (stuck sensor), spikes, out-of-range values.
     Run this before trusting a signal: a sensor fault can look like a process fault."""
-    return _run(core.check_quality, ref=series, start=start, end=end)
+    return _run_each(core.check_quality, series, start=start, end=end)
 
 
 @mcp.tool()
-def forecast(series: str, horizon: int, model: str = "auto", quantiles: list[float] | None = None,
-             context_start: str | None = None, context_end: str | None = None,
+def forecast(series: OneStr, horizon: int, model: str = "auto", quantiles: list[float] | None = None,
+             context_start: Time | None = None, context_end: Time | None = None,
              season_length: int | None = None, resample_every: float | None = None,
-             covariates: list[str] | None = None, future_covariates: list[str] | None = None) -> dict:
+             covariates: StrList | None = None, future_covariates: StrList | None = None) -> dict:
     """Probabilistic forecast of one series for `horizon` steps after context_end (default: last reading).
     model: 'auto' (best available foundation model, else ETS) or a name from list_models
     (chronos2, tirex2, toto2, timesfm25, timestral, ets, naive, seasonal_naive).
@@ -126,10 +178,10 @@ def forecast(series: str, horizon: int, model: str = "auto", quantiles: list[flo
 
 
 @mcp.tool()
-def backtest_compare(series: str, horizon: int, models: list[str] | None = None, n_windows: int = 3,
-                     start: str | None = None, end: str | None = None,
+def backtest_compare(series: OneStr, horizon: int, models: StrList | None = None, n_windows: int = 3,
+                     start: Time | None = None, end: Time | None = None,
                      season_length: int | None = None, resample_every: float | None = None,
-                     covariates: list[str] | None = None, future_covariates: list[str] | None = None) -> dict:
+                     covariates: StrList | None = None, future_covariates: StrList | None = None) -> dict:
     """Compare forecasting models on this series with a rolling-origin backtest (MAE, MASE, pinball loss,
     interval coverage). Use before trusting a forecast on a new signal. With covariates, shows whether
     models that use them (e.g. a production plan) beat those that don't."""
@@ -139,52 +191,78 @@ def backtest_compare(series: str, horizon: int, models: list[str] | None = None,
 
 
 @mcp.tool()
-def detect_anomalies(series: list[str], method: str = "zscore",
-                     reference_start: str | None = None, reference_end: str | None = None,
-                     reference_series: list[str] | None = None,
-                     start: str | None = None, end: str | None = None,
+def detect_anomalies(series: StrList, method: str = "zscore",
+                     reference_start: Time | None = None, reference_end: Time | None = None,
+                     reference_series: StrList | None = None,
+                     start: Time | None = None, end: Time | None = None,
                      threshold: float | None = None, min_run: int = 3, model: str = "auto",
-                     resample_every: float | None = None) -> dict:
+                     resample_every: float | None = None, feature: str = "value", window: int = 20) -> dict:
     """Find anomalous periods in a test window relative to a normal reference window
     (default: reference = first 25% of the data, test = the rest). reference_series: the same signals in
     a separate known-good run (e.g. ["normal/x", "normal/y"] for series ["plant/x", "plant/y"]);
     then the whole of `series` (or start..end) is tested against that run.
     method: 'zscore' (per series, SPC-like), 'hotelling_t2' (multivariate, catches broken correlations),
     'isolation_forest' (multivariate, nonlinear), 'forecast_band' (one series; points outside a
-    foundation-model 1-99% forecast band). Returns events with peak scores and top contributing series."""
+    foundation-model 1-99% forecast band). feature: 'value' (default) or 'rolling_std' (spread over `window`
+    samples: finds periods where a signal gets noisier, e.g. vibration). Tip: test only the signals that
+    matter (a slowly drifting signal such as a temperature will otherwise flag everything).
+    Returns events with peak scores and top contributing series."""
     return _run(core.detect_anomalies, refs=series, method=method, reference_start=reference_start,
                 reference_end=reference_end, reference_series=reference_series, start=start, end=end, threshold=threshold,
-                min_run=min_run, model=model, resample_every=resample_every)
+                min_run=min_run, model=model, resample_every=resample_every, feature=feature, window=window)
 
 
 @mcp.tool()
-def detect_change_points(series: str, start: str | None = None, end: str | None = None,
+def detect_change_points(series: str | list[str], start: Time | None = None, end: Time | None = None,
                          kind: str = "mean", penalty_scale: float = 3.0, min_effect_sigma: float = 6.0) -> dict:
     """Find times where a series changes regime. kind: 'mean' (level shift), 'mean_var' (level or noise),
     'slope' (trend change, e.g. slow drift or wear). Higher penalty_scale = fewer change points;
     min_effect_sigma drops shifts smaller than that many noise sigmas. A ramp shows up as a run of
     close change points: use kind='slope' to get its start and end."""
-    return _run(core.detect_change_points, ref=series, start=start, end=end, kind=kind,
+    return _run_each(core.detect_change_points, series, start=start, end=end, kind=kind,
                 penalty_scale=penalty_scale, min_effect_sigma=min_effect_sigma)
 
 
 @mcp.tool()
-def compare_windows(series: list[str], a_start: str, a_end: str, b_start: str, b_end: str) -> dict:
+def compare_windows(series: StrList, a_start: Time, a_end: Time, b_start: Time, b_end: Time) -> dict:
     """Compare series between window A (e.g. normal) and window B (e.g. incident): means, deltas,
     effect sizes, deviation from the metadata normal value. Sorted by strength of change."""
     return _run(core.compare_windows, refs=series, a_start=a_start, a_end=a_end, b_start=b_start, b_end=b_end)
 
 
 @mcp.tool()
-def lagged_correlation(x: str, y: str, max_lag: int = 50, start: str | None = None, end: str | None = None,
+def characterize_change(series: StrList, start: Time | None = None, end: Time | None = None,
+                        reference_start: Time | None = None, reference_end: Time | None = None,
+                        reference_series: StrList | None = None, top: int = 10) -> dict:
+    """How did each signal change in [start, end] vs a normal reference (a window of the same series, or
+    a separate normal run via reference_series, same signals in the same order)? Per signal: pattern
+    (step, drift, variance_increase, oscillation with period, stick_slip, unchanged) and its numbers.
+    Faults that move the same signals often differ in HOW they move them (step vs random variation vs
+    a sticking valve), so use this to tell similar root causes apart. Start at the anomaly onset."""
+    return _run(core.characterize_change, refs=series, start=start, end=end, reference_start=reference_start,
+                reference_end=reference_end, reference_series=reference_series, top=top)
+
+
+@mcp.tool()
+def estimate_rul(unit: str, fleet: StrList, signals: StrList | None = None, smooth: int = 10,
+                 cap: int | None = None, window: int = 30) -> dict:
+    """Remaining useful life of `unit` (dataset name, one row per cycle) from `fleet`: datasets of similar
+    units that ran until failure. Uses the signals that change with age (or `signals`). Returns a
+    regression estimate (capped while the unit still looks healthy), a trajectory-similarity estimate
+    with the range over fleet units, a health index (0 new, 1 failed) and recommended_rul."""
+    return _run(core.estimate_rul, unit=unit, fleet=fleet, signals=signals, smooth=smooth, cap=cap, window=window)
+
+
+@mcp.tool()
+def lagged_correlation(x: str, y: str, max_lag: int = 50, start: Time | None = None, end: Time | None = None,
                        difference: bool = True) -> dict:
     """Cross-correlation between two series over +/- max_lag samples: which one leads, by how much."""
     return _run(core.lagged_correlation, x=x, y=y, max_lag=max_lag, start=start, end=end, difference=difference)
 
 
 @mcp.tool()
-def relation_check(target: str, inputs: list[str], reference_start: str | None = None,
-                   reference_end: str | None = None, start: str | None = None, end: str | None = None,
+def relation_check(target: str, inputs: StrList, reference_start: Time | None = None,
+                   reference_end: Time | None = None, start: Time | None = None, end: Time | None = None,
                    model: str = "linear", lag: int = 0) -> dict:
     """Learn how `target` normally depends on `inputs` (on a normal reference window), then check whether
     that relation still holds in the test window. model: 'linear' or 'gp' (Gaussian process with
@@ -195,8 +273,8 @@ def relation_check(target: str, inputs: list[str], reference_start: str | None =
 
 
 @mcp.tool()
-def find_similar(series: list[str], query_start: str, query_end: str, search_start: str | None = None,
-                 search_end: str | None = None, top_k: int = 5, method: str = "features",
+def find_similar(series: StrList, query_start: Time, query_end: Time, search_start: Time | None = None,
+                 search_end: Time | None = None, top_k: int = 5, method: str = "features",
                  model: str | None = None) -> dict:
     """Find the periods that look most like a query window (e.g. an operator's example of a problem).
     method: 'features' (level, spread, trend, roughness; default), 'shape' (pattern only, ignores
@@ -207,7 +285,7 @@ def find_similar(series: list[str], query_start: str, query_end: str, search_sta
 
 
 @mcp.tool()
-def classify_window(series: list[str], examples: list[dict], start: str | None = None, end: str | None = None,
+def classify_window(series: StrList, examples: list[dict], start: Time | None = None, end: Time | None = None,
                     windows: list[dict] | None = None, method: str = "features", k: int = 3,
                     model: str | None = None) -> dict:
     """Label periods from a few operator examples, without training data.
@@ -223,6 +301,10 @@ def classify_window(series: list[str], examples: list[dict], start: str | None =
 def get_result(result_id: str) -> dict:
     """Provenance of a stored result (tool, inputs, model, time). Payload arrays are not returned."""
     return _run(lambda: {k: v for k, v in load_result(result_id).items() if k != "payload"})
+
+
+for _tool in mcp._tool_manager.list_tools():
+    _tool.parameters["additionalProperties"] = False  # tell schema-aware clients too
 
 
 def main() -> None:
