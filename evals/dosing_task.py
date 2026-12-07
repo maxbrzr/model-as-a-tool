@@ -94,8 +94,10 @@ FINAL_REPORT = ("Your tool budget is used up. Do not call any more tools. Write 
 @solver
 def incident_agent(condition: str = "tools", images: bool = False, tool_budget: int = 30,
                    instructions: str | None = None, has_answer=None, final_report: str | None = None,
-                   env_overrides: dict | None = None, tools: list[str] | None = None) -> Solver:
-    """A react agent whose MCP tool server is scoped to this sample's incident folder."""
+                   env_overrides: dict | None = None, tools: list[str] | None = None,
+                   own_tools: list | None = None) -> Solver:
+    """A react agent whose MCP tool server is scoped to this sample's incident folder.
+    own_tools: Inspect tools to use instead of the tool server (e.g. the Python-only baseline)."""
     if condition not in CONDITIONS:
         raise ValueError(f"condition must be one of {list(CONDITIONS)}")
 
@@ -118,7 +120,7 @@ def incident_agent(condition: str = "tools", images: bool = False, tool_budget: 
             name="diagnoser",
             prompt=(instructions or INSTRUCTIONS) + f"\nYou have a budget of {tool_budget} tool calls (submit included). "
                                   "Plan accordingly; when it is used up you must report without tools.\n",
-            tools=[mcp_tools(server, tools=allowed)],
+            tools=own_tools if own_tools is not None else [mcp_tools(server, tools=allowed)],
             on_continue=within_budget,
         )
         state = await as_solver(agent)(state, generate)

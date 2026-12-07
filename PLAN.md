@@ -171,23 +171,33 @@ and per-variant summaries (`evals/summarize.py`).
 foundation-model advantage. Four reasons:
 
 1. Too few cases (14–15, one attempt each); ±2 cases is noise.
-2. There's no "no tools at all" baseline; even `primitives` lets the agent read
-   the data.
+2. There's no Python-only baseline (SUPSI-style), the closest alternative to our
+   tools. We only compared against `primitives`.
 3. The cases are too easy for a strong LLM: DeepSeek V4 finds the drifting meter
    from raw values.
 4. We measure only accuracy, not cost, tool calls or calibration.
 
 ### Next steps
 
-1. **A ladder of conditions**, so each step's value is measurable:
+1. **Four conditions**, so the value of each model type is measurable:
 
    | Condition | What the agent gets |
    |---|---|
-   | `no_tools` | data pasted into the prompt; also the T4.3 long-context baseline |
-   | `python` | raw values plus a Python sandbox (SUPSI-style baseline; reuse the pi Docker setup) |
-   | `primitives` | list / describe / view only (exists) |
-   | `classical` | all tools, classical models only (exists in the forecasting eval) |
-   | `foundation` | all tools plus the foundation-model workers (exists in the forecasting eval) |
+   | `python` | raw values plus a Python sandbox; **baseline**, SUPSI-style (to build; reuse the pi Docker setup) |
+   | `classical` | all tools, classical models only (exists: `models=classical`) |
+   | `foundation_only` | foundation-model methods only: `forecast`, `backtest_compare`, `detect_anomalies(method="forecast_band")`, `find_similar` / `classify_window` with embeddings (to build) |
+   | `both` | all tools plus the foundation-model workers (exists, but is called `models=foundation`; rename it) |
+
+   - The three tool conditions share list / describe / view, and get no Python and
+     no raw-data access. In pi this isn't enforced yet.
+   - Report results per task type: `foundation_only` has no relation check or
+     `estimate_rul`, so an overall score alone would mislead.
+   - `primitives` (list / describe / view only, exists) stays as an optional cheap
+     control: it shows what the shared viewing tools achieve alone.
+   - Dropped on 2026-12-03: `no_tools` (data pasted into the prompt). It contradicts
+     "references, not arrays", is unrealistic in a plant, and gets too long (a CWRU
+     case has 60,000 values). If T4.3 needs a long-context baseline, run it
+     separately on a few short cases.
 
 2. **Statistical power:**
    - 5–10 seeds per variant and `--epochs 3`;
@@ -218,9 +228,9 @@ foundation-model advantage. Four reasons:
    small dedicated agent loop in the server. It's a third arm next to plain
    tools and the pi subagent.
 
-**Suggested first step:** the `no_tools` baseline, more seeds, and all three
-KIT models on the existing two tasks. That's mostly configuration, and it
-answers the third TODO directly.
+**Suggested first step:** the `python` baseline, more seeds, and all three
+KIT models on the existing two tasks. The `python` condition still has to be
+built; the rest is mostly configuration. It answers the third TODO directly.
 
 ---
 

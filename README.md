@@ -85,8 +85,13 @@ There are 19, grouped by the question they answer.
 | Helpers | `list_models`, `get_result` | – |
 
 "New" means built on 2026-12-01 and tested without an LLM only (see
-[fresh cases](#the-new-tools-on-fresh-cases-no-llm)). No agent has
-used these two tools yet, nor the `rolling_std` and trend options.
+[fresh cases](#the-new-tools-on-fresh-cases-no-llm)). An agent has
+used `estimate_rul` since (see below), but not `characterize_change`, nor the `rolling_std` and trend options.
+
+**First agent run with `estimate_rul` (2026-12-03):** 40 random fresh C-MAPSS engines (`n_cases=40`, seed 0),
+Inspect's agent, classical tools, one attempt: 22/40, mean error 24 cycles. On the same engines: hand-written
+pandas method 16/40, mean fleet life 13/40, `estimate_rul` without an agent 22/40. The agent used it in all 40
+cases and reported its number. The Python-only baseline hasn't been run on these cases yet.
 
 ## What the agent does with the tools
 
@@ -239,8 +244,9 @@ In this order:
 
 1. **Rerun the agent** with the new tools, the fixed interface (`pi:v6`) and
    running workers. Make the eval stop if a worker is missing.
-2. **Answer the main question: does the toolbox help?** Compare no tools, Python
-   only, classical tools and foundation models, with more cases and repeats.
+2. **Answer the main question: does the toolbox help?** Compare
+   Python only (the baseline), classical tools, foundation models, and both, with
+   more cases and repeats.
    For this, pi must not be able to read the raw data in the tool conditions.
 3. **Fix the weak spots** above.
 4. **Later:** pilot data, plant rules (`check_constraints`), long-term memory,
@@ -450,6 +456,23 @@ download it once into `benchmarks/raw/` (git-ignored, not redistributed):
 ```bash
 uv run python -I benchmarks/build_benchmarks.py           # -> benchmarks/build/<name>/
 uv run inspect eval evals/benchmark_tasks.py@tep_diagnosis --model openai-api/llm/$LLM_MODEL
+```
+
+### Python only vs tool suite
+
+`-T condition=python` gives the agent only a Python tool in a Docker sandbox that holds the case's
+files ([evals/python_sandbox/](evals/python_sandbox)): no internet, no tool server. The other side is
+`-T condition=tools -T harness=inspect`: the tools over MCP plus the skill text, no Python and no raw
+files. `n_cases` and `case_seed` pick the same fixed subset for both. [evals/compare.py](evals/compare.py)
+compares the two runs case by case.
+
+```bash
+for c in python tools; do
+  uv run --extra eval inspect eval evals/benchmark_tasks.py@cmapss_rul --model openai-api/llm/$LLM_MODEL \
+    -T harness=inspect -T condition=$c -T models=classical -T build=$PWD/benchmarks/build_fresh \
+    -T n_cases=40 -T case_seed=0 --max-samples 3 --log-dir logs/rul_$c
+done
+uv run --extra eval python evals/compare.py logs/rul_python logs/rul_tools
 ```
 
 ### Run everything, and the tool-only baseline

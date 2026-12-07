@@ -90,3 +90,73 @@ def test_benchmark_judging():
     assert judge({"scoring": "number_abs", "tolerance": 20, "truth": 85.0}, parse("RUL: ~100 cycles"))[0]
     assert not judge({"scoring": "number_rel", "tolerance": 0.1, "truth": 3000.0}, parse("TOMORROW_KWH: 3,400"))[0]
     assert judge({"scoring": "choice", "answer_field": "BEARING_STATE", "truth": "ball"}, parse("x"))[0] is False
+
+
+def _rul_build(tmp_path, n=6):
+    """A tiny C-MAPSS-like build: n cases, each an engine plus two run-to-failure units."""
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    out, key = tmp_path / "build" / "cmapss", []
+    for i in range(n):
+        d = out / "cases" / f"cmapss_{i:02d}"
+        d.mkdir(parents=True)
+        for name, life in (("engine", 60), ("fleet_01", 100), ("fleet_02", 110)):
+            t = np.arange(1, life + 1)
+            pd.DataFrame({"time": t, "s1": t / 100 + np.sin(t) * 0.01}).to_csv(d / f"{name}.csv", index=False)
+            (d / f"{name}.meta.json").write_text(json.dumps({"description": name}))
+        key.append({"id": d.name, "benchmark": "cmapss", "question": "How many more cycles?\nRUL: <n>",
+                    "variant": f"unit{i}", "scoring": "number_abs", "tolerance": 20, "truth": 40.0 + i})
+    (out / "answer_key.json").write_text(json.dumps(key))
+    return tmp_path / "build"
+
+
+def _mock_run(task, script, log_dir):
+    from inspect_ai import eval as inspect_eval
+    from inspect_ai.model import get_model
+
+    [log] = inspect_eval(task, model=get_model("mockllm/model", custom_outputs=script), max_samples=1,
+                         log_dir=str(log_dir), display="none")
+    assert log.status == "success", log.error
+    return log
+
+
+def test_python_and_tools_conditions_and_compare(tmp_path):
+    from benchmark_tasks import cmapss_rul
+    from compare import compare, load
+    from inspect_ai.model import ModelOutput
+
+    build = str(_rul_build(tmp_path))
+    call, submit = ModelOutput.for_tool_call, lambda a: ModelOutput.for_tool_call("mockllm/model", "submit", {"answer": a})
+    kw = {"harness": "inspect", "build": build, "n_cases": 3, "case_seed": 1}
+
+    code = "import os; print(sorted(os.listdir('.')))"
+    py = _mock_run(cmapss_rul(condition="python", sandbox="local", **kw),
+                   [call("mockllm/model", "python", {"code": code}), submit("RUL: 200")] * 3, tmp_path / "py")
+    tl = _mock_run(cmapss_rul(models="classical", **kw),
+                   [call("mockllm/model", "estimate_rul", {"unit": "engine", "fleet": ["fleet_01", "fleet_02"]}),
+                    submit("RUL: 41")] * 3, tmp_path / "tools")
+    assert [s.id for s in py.samples] == [s.id for s in tl.samples]  # same fixed subset
+    for s in py.samples:
+        out = next(m.text for m in s.messages if m.role == "tool")
+        assert "engine.csv" in out and "answer_key" not in out
+        assert "estimate_rul" not in s.messages[0].text
+    for s in tl.samples:
+        assert "recommended_rul" in next(m.text for m in s.messages if m.role == "tool")
+        system = s.messages[0].text
+        assert "Which tool for which question" in system and "register_dataset" not in system
+
+    r = compare(load(str(tmp_path / "py"))[0], load(str(tmp_path / "tools"))[0])
+    assert (r["n"], r["right_A"], r["right_B"], r["only_B_right"]) == (3, 0, 3, 3)
+    assert r["mean_err_B"] < 20 < r["mean_err_A"]
+
+
+def test_compare_leaves_missing_answers_out_of_the_error():
+    from compare import compare
+
+    a = {"x": {"ok": False, "err": None}, "y": {"ok": True, "err": 5.0}}
+    b = {"x": {"ok": True, "err": 3.0}, "y": {"ok": True, "err": 7.0}}
+    r = compare(a, b)
+    assert r["n"] == 2 and r["only_B_right"] == 1 and r["n_err"] == 1 and r["diff_err"] == 2.0

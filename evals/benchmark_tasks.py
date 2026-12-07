@@ -9,6 +9,11 @@
 Same harnesses and switches as the other evals (harness=pi|inspect, models=foundation|classical,
 tool_budget). Each case's question states the exact answer lines.
 
+condition (harness=inspect only), for "Python only vs tool suite":
+  tools    the tools over MCP, plus the skill text; no Python, no raw files
+  python   only a Python tool in a Docker sandbox that holds the case's CSV files; no internet, no tools
+n_cases / case_seed pick a fixed random subset of the cases. Compare two logs with evals/compare.py.
+
     uv run python -I benchmarks/build_benchmarks.py
     uv run inspect eval evals/benchmark_tasks.py@tep_diagnosis --model openai-api/llm/$LLM_MODEL
 """
@@ -17,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import sys
 from pathlib import Path
@@ -26,6 +32,7 @@ from inspect_ai import Task, task
 from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.scorer import CORRECT, INCORRECT, Score, Target, accuracy, mean, scorer, stderr
 from inspect_ai.solver import TaskState
+from inspect_ai.tool import python
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dosing_task import ALL_TOOLS, _n_tool_calls, incident_agent  # noqa: E402
@@ -42,6 +49,27 @@ compared: e.g. a separate normal run as reference (detect_anomalies with referen
 labelled example periods (classify_window, find_similar), or run-to-failure histories.
 End your answer with exactly the line(s) the question asks for.
 """
+
+PYTHON_INSTRUCTIONS = """\
+You are an analysis assistant for industrial time-series data. The data for this case is in the
+current directory: one <dataset>.csv per dataset, and <dataset>.meta.json describing its signals.
+You have one tool, python: it runs a script (print what you want to see; nothing is kept between
+calls except files you write). numpy, pandas, scipy, scikit-learn and statsmodels are installed.
+Use it for every number and every conclusion; do not guess. Several datasets can be compared:
+e.g. a separate normal run as reference, labelled example periods, or run-to-failure histories.
+End your answer with exactly the line(s) the question asks for.
+"""
+
+PYTHON_SANDBOX = ("docker", str(Path(__file__).resolve().parent / "python_sandbox" / "compose.yaml"))
+
+
+def skill_text(tools: list[str]) -> str:
+    """The skill from "Which tool for which question" on, without the rows for tools the agent lacks."""
+    md = (ROOT / "skills" / "time-series-tools" / "SKILL.md").read_text()
+    body = md[md.index("## Which tool for which question"):]
+    hidden = {"register_dataset", "plot_series"} - set(tools)
+    return "\n".join(line for line in body.splitlines() if not any(f"`{h}" in line for h in hidden))
+
 
 FINAL = ("Your tool budget is used up. Do not call any more tools. Give your final answer now, ending "
          "with exactly the line(s) the question asks for.")
@@ -96,12 +124,19 @@ def judge(row: dict, p: dict) -> tuple[bool, str, float | None]:
     return err <= row["tolerance"], str(v), float(100 * err)
 
 
-def _dataset(name: str, build: Path) -> MemoryDataset:
+def _dataset(name: str, build: Path, n_cases: int | None = None, case_seed: int = 0,
+             with_files: bool = False) -> MemoryDataset:
     key_file = build / name / "answer_key.json"
     if not key_file.exists():
         raise FileNotFoundError(f"{key_file} missing: run `uv run python -I benchmarks/build_benchmarks.py {name}`")
     rows = json.loads(key_file.read_text())
-    return MemoryDataset([Sample(id=r["id"], input=r["question"], target=json.dumps(r),
+    if n_cases is not None:
+        rows = sorted(random.Random(case_seed).sample(rows, n_cases), key=lambda r: r["id"])
+
+    def files(cid: str) -> dict[str, str] | None:
+        return {f.name: str(f) for f in sorted((build / name / "cases" / cid).iterdir())} if with_files else None
+
+    return MemoryDataset([Sample(id=r["id"], input=r["question"], target=json.dumps(r), files=files(r["id"]),
                                  metadata={"data_dir": str(build / name / "cases" / r["id"]),
                                            "variant": r["variant"], "benchmark": r["benchmark"],
                                            "run": r["variant"]})
@@ -123,44 +158,62 @@ def benchmark_scorer():
     return score
 
 
-def _task(name: str, harness: str, models: str, tool_budget: int, build: str | None) -> Task:
+def _task(name: str, harness: str, models: str, tool_budget: int, build: str | None,
+          condition: str = "tools", n_cases: int | None = None, case_seed: int = 0,
+          sandbox: str | None = None) -> Task:
+    if condition not in ("tools", "python"):
+        raise ValueError("condition must be 'tools' or 'python'")
+    if condition == "python" and harness != "inspect":
+        raise ValueError("condition=python needs harness=inspect")
     tools = [t for t in ALL_TOOLS if t != "plot_series"] + ["find_similar", "classify_window", "estimate_rul"]
-    if harness == "pi":
+    if condition == "python":
+        solver = incident_agent("tools", False, tool_budget, instructions=PYTHON_INSTRUCTIONS,
+                                has_answer=has_answer, final_report=FINAL, own_tools=[python(timeout=120)])
+    elif harness == "pi":
         solver = pi_agent(INSTRUCTIONS, FINAL, has_answer, tool_budget,
                           workers=None if models == "foundation" else "")
     elif harness == "inspect":
         if models == "foundation" and not os.environ.get("MAT_WORKERS"):
             raise RuntimeError("models=foundation needs MAT_WORKERS pointing at running workers")
-        solver = incident_agent("tools", False, tool_budget, instructions=INSTRUCTIONS, has_answer=has_answer,
+        solver = incident_agent("tools", False, tool_budget,
+                                instructions=INSTRUCTIONS + "\n" + skill_text(tools) + "\n", has_answer=has_answer,
                                 final_report=FINAL, tools=tools,
                                 env_overrides={} if models == "foundation" else {"MAT_WORKERS": ""})
     else:
         raise ValueError("harness must be 'pi' or 'inspect'")
-    return Task(dataset=_dataset(name, Path(build) if build else BUILD), solver=solver,
-                scorer=benchmark_scorer(), message_limit=200,
-                metadata={"harness": harness, "models": models, "tool_budget": tool_budget, "benchmark": name})
+    is_py = condition == "python"
+    return Task(dataset=_dataset(name, Path(build).resolve() if build else BUILD, n_cases, case_seed, is_py),
+                solver=solver, scorer=benchmark_scorer(), message_limit=200,
+                sandbox=(sandbox or PYTHON_SANDBOX) if is_py else None,
+                metadata={"harness": harness, "models": None if is_py else models, "tool_budget": tool_budget,
+                          "benchmark": name, "condition": condition, "n_cases": n_cases, "case_seed": case_seed})
 
 
 @task
-def tep_diagnosis(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None):
-    return _task("tep", harness, models, tool_budget, build)
+def tep_diagnosis(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None,
+                  condition: str = "tools", n_cases: int | None = None, case_seed: int = 0, sandbox: str | None = None):
+    return _task("tep", harness, models, tool_budget, build, condition, n_cases, case_seed, sandbox)
 
 
 @task
-def skab_anomaly(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None):
-    return _task("skab", harness, models, tool_budget, build)
+def skab_anomaly(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None,
+                  condition: str = "tools", n_cases: int | None = None, case_seed: int = 0, sandbox: str | None = None):
+    return _task("skab", harness, models, tool_budget, build, condition, n_cases, case_seed, sandbox)
 
 
 @task
-def cwru_bearing(harness: str = "pi", models: str = "foundation", tool_budget: int = 25, build: str | None = None):
-    return _task("cwru", harness, models, tool_budget, build)
+def cwru_bearing(harness: str = "pi", models: str = "foundation", tool_budget: int = 25, build: str | None = None,
+                  condition: str = "tools", n_cases: int | None = None, case_seed: int = 0, sandbox: str | None = None):
+    return _task("cwru", harness, models, tool_budget, build, condition, n_cases, case_seed, sandbox)
 
 
 @task
-def cmapss_rul(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None):
-    return _task("cmapss", harness, models, tool_budget, build)
+def cmapss_rul(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None,
+                  condition: str = "tools", n_cases: int | None = None, case_seed: int = 0, sandbox: str | None = None):
+    return _task("cmapss", harness, models, tool_budget, build, condition, n_cases, case_seed, sandbox)
 
 
 @task
-def steel_energy(harness: str = "pi", models: str = "foundation", tool_budget: int = 25, build: str | None = None):
-    return _task("steel", harness, models, tool_budget, build)
+def steel_energy(harness: str = "pi", models: str = "foundation", tool_budget: int = 25, build: str | None = None,
+                  condition: str = "tools", n_cases: int | None = None, case_seed: int = 0, sandbox: str | None = None):
+    return _task("steel", harness, models, tool_budget, build, condition, n_cases, case_seed, sandbox)
