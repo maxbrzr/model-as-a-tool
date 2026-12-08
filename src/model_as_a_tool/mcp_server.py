@@ -170,7 +170,8 @@ def forecast(series: OneStr, horizon: int, model: str = "auto", quantiles: list[
     setpoints, shift schedule); they must extend past the forecast start. Needs a model with
     covariates=true (chronos2, tirex2, timestral).
     resample_every: average into buckets first (seconds for datetime data, else index units).
-    Returns quantiles at a few horizons, and when the forecast crosses the series' limits."""
+    Returns quantiles at a few horizons, totals over the whole horizon (over_horizon.sum_of_medians, e.g.
+    for "how much tomorrow"), and when the forecast crosses the series' limits."""
     return _run(core.forecast, ref=series, horizon=horizon, model=model, quantiles=quantiles,
                 context_start=context_start, context_end=context_end,
                 season_length=season_length, resample_every=resample_every,
@@ -203,7 +204,8 @@ def detect_anomalies(series: StrList, method: str = "zscore",
     then the whole of `series` (or start..end) is tested against that run.
     method: 'zscore' (per series, SPC-like), 'hotelling_t2' (multivariate, catches broken correlations),
     'isolation_forest' (multivariate, nonlinear), 'forecast_band' (one series; points outside a
-    foundation-model 1-99% forecast band). feature: 'value' (default) or 'rolling_std' (spread over `window`
+    foundation-model 1-99% forecast band from the signal's own past: catches sudden jumps, but follows a
+    lasting anomaly and ignores the reference; for start and end of an anomaly prefer zscore). feature: 'value' (default) or 'rolling_std' (spread over `window`
     samples: finds periods where a signal gets noisier, e.g. vibration). Tip: test only the signals that
     matter (a slowly drifting signal such as a temperature will otherwise flag everything).
     Returns events with peak scores and top contributing series."""
@@ -249,7 +251,8 @@ def estimate_rul(unit: str, fleet: StrList, signals: StrList | None = None, smoo
     """Remaining useful life of `unit` (dataset name, one row per cycle) from `fleet`: datasets of similar
     units that ran until failure. Uses the signals that change with age (or `signals`). Returns a
     regression estimate (capped while the unit still looks healthy), a trajectory-similarity estimate
-    with the range over fleet units, a health index (0 new, 1 failed) and recommended_rul."""
+    with the range over fleet units, a health index (0 new, 1 failed) and recommended_rul (= the regression
+    estimate, the more accurate one)."""
     return _run(core.estimate_rul, unit=unit, fleet=fleet, signals=signals, smooth=smooth, cap=cap, window=window)
 
 
@@ -279,7 +282,8 @@ def find_similar(series: StrList, query_start: Time, query_end: Time, search_sta
     """Find the periods that look most like a query window (e.g. an operator's example of a problem).
     method: 'features' (level, spread, trend, roughness; default), 'shape' (pattern only, ignores
     level/scale), 'embedding' (foundation-model embeddings, needs a model with embeddings=true).
-    Returns non-overlapping matches with distances; compare with median_distance."""
+    Returns non-overlapping matches with distances; compare with median_distance.
+    To decide which of several labelled conditions a window shows, use classify_window instead."""
     return _run(core.find_similar, series=series, query_start=query_start, query_end=query_end,
                 search_start=search_start, search_end=search_end, top_k=top_k, method=method, model=model)
 
@@ -288,11 +292,13 @@ def find_similar(series: StrList, query_start: Time, query_end: Time, search_sta
 def classify_window(series: StrList, examples: list[dict], start: Time | None = None, end: Time | None = None,
                     windows: list[dict] | None = None, method: str = "features", k: int = 3,
                     model: str | None = None) -> dict:
-    """Label periods from a few operator examples, without training data.
+    """Label periods from a few operator examples, without training data. Use this whenever labelled
+    examples of the conditions exist and the question is which condition a window or recording shows.
     examples: [{"label": "normal", "start": ..., "end": ...}, {"label": "clogging", ...}] (2+ labels;
     several examples per label help). Classify given `windows` [{"start", "end"}], or scan
     [start, end] and get labelled segments. Periods unlike every example are labelled 'unknown'.
-    method: 'features' (default), 'shape' or 'embedding'."""
+    method: 'features' (default), 'shape' or 'embedding' (with model='chronos2' when a worker with
+    embeddings=true runs; the most accurate on vibration)."""
     return _run(core.classify_window, series=series, examples=examples, start=start, end=end,
                 windows=windows, method=method, k=k, model=model)
 

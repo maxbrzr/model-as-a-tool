@@ -500,57 +500,127 @@ box(s, 6.83, 5.2, 5.9, 1.65, [[("Future: data from a pilot", {**B, "size": 20})]
     "Signals and faults from a real plant, ideally with known causes."],
     bg=PETROL, color=WHITE, after=4, pad=0.25)
 
-# ---------------------------------------------------------------- 11 first agent result
-s = slide(prs, layout, "First result: remaining life of jet engines", """
-The agent gets this question: an engine has run 133 cycles, and there is data from six engines of the same type that ran until failure. How many cycles are left?
-Left: one real case, shortened. The agent lists the data, calls estimate_rul once and answers 26 cycles. The true value is 28. We chose this case because it is easy to explain. It is one of the 22 correct ones.
-Right: 40 engines, randomly chosen from 80 that were not used for tuning. Correct means at most 20 cycles off. The agent has 22 of 40 correct. Using the mean life of the six known engines gives 13, and a pandas method we wrote by hand gives 16. The mean errors are 24, 33 and 34 cycles.
-The agent called estimate_rul in all 40 cases and used its estimate as the answer. So the accuracy comes from the tool. The skill text also tells the agent which tool fits which question.
-It took about 12 seconds, 2 tool calls and 26,000 tokens per engine. The LLM was deepseek-v4-flash.
-We have not compared this with an agent that writes its own Python, so don't say that tools are better than Python. We will run this on the same 40 engines.
-The data is simulated (NASA), and there was one attempt per engine. This is only a first result.
+# ---------------------------------------------------------------- 11 remaining life
+s = slide(prs, layout, "Result: remaining life of jet engines", """
+The agent gets this question: an engine has run a number of cycles, and there is data from six engines of the same type that ran until failure. How many cycles are left?
+Data: NASA C-MAPSS FD003, all 94 test engines with at least 60 cycles. Two kinds of damage. Nobody looked at this dataset while building the tools, so this is a fair test.
+Left: one real case. The agent lists the data, calls estimate_rul once and answers 32 cycles. The true value is 31.
+Right: correct means at most 20 cycles off. The agent gets 56 of 94, mean error 22 cycles. The tool alone, without an LLM, gets 58. Two simple methods: the mean life of the six known engines gets 29, a pandas method we wrote by hand gets 41.
+The agent reports the tool's estimate, so here the accuracy comes from the tool. The agent's part is to find the right tool and the right data.
+LLM: Mistral Small 4, open weights, hosted at KIT. About 1.4 tool calls per engine, one attempt each.
 """)
 text(s, 0.6, 1.45, 6.0, 0.4, [[("Example with one engine", B)]], size=20, color=PETROL)
 for i, (head, sub, bg, c) in enumerate([
-        ("Question", "Engine has run 133 cycles. Six others ran until failure. How many cycles are left?", TINT, INK),
+        ("Question", "Engine has run 169 cycles. Six others ran until failure. How many cycles are left?", TINT, INK),
         ("list_datasets", "Finds the engine and the six failed ones", TINT, INK),
-        ("estimate_rul", "Regression: 34, similarity: 18, mean: 26", PETROL, WHITE),
-        ("Answer: 26 cycles", "The true value is 28 cycles", SAND, INK)]):
+        ("estimate_rul", "Recommended estimate: 32 cycles", PETROL, WHITE),
+        ("Answer: 32 cycles", "The true value is 31 cycles", SAND, INK)]):
     box(s, 0.6, 1.95 + i * 1.22, 5.7, 0.95, [[(head, {**B, "size": 16})], sub], bg=bg, color=c, size=14, after=2, pad=0.2)
     if i < 3:
         arrow(s, 3.33, 2.93 + i * 1.22, 0.24, 0.21, shape=MSO_SHAPE.DOWN_ARROW)
 cd = CategoryChartData()
-cd.categories = ["Mean life of known engines", "Hand-written pandas method", "Agent with our tools"]
-cd.add_series("Correct answers out of 40", (13, 16, 22))
+cd.categories = ["Mean life of known engines", "Hand-written pandas method", "Tool alone, no LLM", "Agent with tools"]
+cd.add_series("Correct answers out of 94", (29, 41, 58, 56))
 ch = s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(6.7), Inches(1.4), Inches(6.1), Inches(4.0), cd).chart
-chart_title(ch, "Correct answers for 40 engines")
+chart_title(ch, "Correct answers for 94 engines")
 ch.has_legend = False
 plot = ch.plots[0]
 plot.gap_width, plot.has_data_labels = 60, True
 plot.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
 plot.data_labels.font.size, plot.data_labels.font.bold = Pt(20), True
 paint(plot.data_labels.font.color, INK)
-for i, c in enumerate([LINE, LINE, PETROL]):
+for i, c in enumerate([LINE, LINE, LINE, PETROL]):
     pf = plot.series[0].points[i].format.fill
     pf.solid()
     paint(pf.fore_color, c)
 style_axis(ch.category_axis)
 ch.category_axis.tick_labels.font.size = Pt(14)
-style_axis(ch.value_axis, "Engines (of 40)", grid=True)
-ch.value_axis.minimum_scale, ch.value_axis.maximum_scale, ch.value_axis.major_unit = 0, 40, 10
-text(s, 6.8, 5.45, 5.93, 0.5, "Correct means at most 20 cycles off. Simulated engines (C-MAPSS), not used for tuning.", size=12, color=GREY)
-box(s, 6.8, 6.0, 5.93, 0.85, [[("Not done yet: ", B), ("comparison with an agent that writes its own Python", {})]],
+style_axis(ch.value_axis, "Engines (of 94)", grid=True)
+ch.value_axis.minimum_scale, ch.value_axis.maximum_scale, ch.value_axis.major_unit = 0, 94, 20
+text(s, 6.8, 5.45, 5.93, 0.5, "Correct means at most 20 cycles off. NASA C-MAPSS FD003, not used for development. LLM: Mistral Small 4 (KIT).",
+     size=12, color=GREY)
+box(s, 6.8, 6.0, 5.93, 0.85, [[("Unseen data: ", B), ("FD003 was not used while building the tools", {})]],
     bg=WHITE, line=AMBER, dashed=True, size=16, pad=0.2)
 
-# ---------------------------------------------------------------- 12 what we learn
+# ---------------------------------------------------------------- 12 tools alone vs agent
+s = slide(prs, layout, "Tools alone and agent: what we compare", """
+Tools alone means a short script that calls our tools in a fixed order, without an LLM. We wrote one for each dataset, knowing the task and which tool fits. It shows how good the tools are when someone who knows the task uses them correctly.
+In practice somebody has to know which tool to call, with which arguments, for which question. The agent does this itself: it reads the question and the data and finds the right calls.
+So the agent does not have to beat the tools alone. The goal is to get close to them on many kinds of questions without anybody writing a script. The gap between the two is the cost of not having an expert.
+Two limits. First: for one question that comes up again and again, like remaining life of the same fleet every day, a fixed script is cheaper, faster and more predictable than an agent. The agent pays off when the questions change, the data is new or nobody knows which method fits.
+Second: we use tools on purpose, not only for accuracy. The method is tested, the result can be traced, and the agent needs few calls (about 1.4 per engine for remaining life) instead of writing and debugging code each time.
+""")
+for i, (head, sub, bg, c) in enumerate([
+        ("Tools alone", "A fixed script per task, written by us, no LLM. Shows what the tools can do when used correctly.", TINT, INK),
+        ("Agent", "Gets only the question and the data. Has to find the right tools and arguments itself.", PETROL, WHITE),
+        ("Gap", "Where the agent is worse than tools alone, it picked the wrong tool or arguments: the cost of not having an expert.", SAND, INK)]):
+    box(s, 0.6 + i * 4.143, 1.5, 3.843, 2.2, [[(head, {**B, "size": 20})], sub], bg=bg, color=c, size=16, after=6, pad=0.25)
+text(s, 0.6, 4.05, 12.13, 0.5, [[("The goal: ", B), ("close to tools alone on many kinds of questions, without anybody writing a script", {})]],
+     size=20, color=PETROL)
+for i, (head, sub) in enumerate([
+        ("One fixed question", "A script is cheaper, faster and more predictable. The agent pays off when questions change, the data is new or nobody knows the method."),
+        ("Why tools anyway", "Tested methods, traceable results and few calls per question, instead of new code every time.")]):
+    box(s, 0.6 + i * 6.215, 4.8, 5.915, 1.9, [[(head, {**B, "size": 16})], sub], bg=WHITE, line=AMBER, dashed=True,
+        size=15, after=4, pad=0.25, color=INK)
+
+# ---------------------------------------------------------------- 13 results on all datasets
+s = slide(prs, layout, "Results on all datasets: agent and baselines", """
+Same cases for the agent and the baselines. Tools alone means a fixed script of tool calls without an LLM (previous slide). Simple rule means a one-line method without our tools.
+LLM: Mistral Small 4, hosted at KIT, one attempt per case. Bearings and energy ran with the foundation models available, anomaly timing and fault detection without them.
+Bearings: the agent is as good as the tool alone. Remaining life: also close; the agent reports the tool's estimate.
+Energy: the agent is below the tool alone. Chronos-2 with the calendar gets 20 of 60; the agent gave the model the calendar in only about half of the cases. Both beat the simple rule (same weekday last week, 15).
+Anomaly timing: the agent is only as good as a plain z-score; the fixed script picks the right signal first and gets 13.
+Fault detection on the chemical plant: the tools find that something changed, but no tool names the fault yet.
+Except for remaining life, these cases were used while we improved the tools, so the numbers are optimistic.
+""")
+rows = [["Dataset", "Agent", "Tools alone", "Simple rule"],
+        ["Bearings (CWRU)", ("38/40", {"bg": SAND}), "38/40", "–"],
+        ["Remaining life (C-MAPSS FD003)", ("56/94", {"bg": SAND}), "58/94", "29/94 mean life"],
+        ["Energy tomorrow (steel)", ("16/60", {"bg": SAND}), "20/60 Chronos-2", "15/60 same weekday last week"],
+        ["Anomaly timing (SKAB)", ("10/21", {"bg": SAND}), "13/21", "10/21 z-score"],
+        ["Which fault (Tennessee Eastman)", ("3/10", {"bg": SAND}), "no tool names faults", "–"]]
+table(s, 0.6, 1.5, [3.8, 1.6, 3.0, 3.73], [0.5] + [0.62] * 5, rows, size=16, pad=0.15)
+text(s, 0.6, 5.3, 12.13, 0.4, "Mistral Small 4 (KIT), one attempt per case. Only remaining life is on unseen data; the others were used while improving the tools.",
+     size=12, color=GREY)
+for i, (head, sub, bg, c) in enumerate([
+        ("Agent worse than tools alone", "improve skill and tool descriptions", TINT, INK),
+        ("Both low", "improve the tool or its models", TINT, INK),
+        ("No tool can answer", "add a tool", PETROL, WHITE)]):
+    box(s, 0.6 + i * 4.143, 5.8, 3.843, 1.0, [[(head, {**B, "size": 16})], sub], bg=bg, color=c, size=14, after=2, pad=0.15)
+
+# ---------------------------------------------------------------- 13b classical vs foundation models
+s = slide(prs, layout, "Classical or foundation models: tools alone", """
+Same cases, same fixed script, only the model inside the tool changes. No LLM, so this shows what the models can do, not what the agent picks.
+Bearings: classify_window with Chronos-2 embeddings gets all 40 right, with hand-made features 38. Shape alone 29.
+Energy tomorrow: foundation models get 14 to 19 of 60, with the calendar as known future input up to 21 (TiRex-2). The best classical method, the same day last week, gets 15; ETS 10.
+Fault detection on the chemical plant: here the classical methods compare with a separate normal run and find all faults with the right onset in 8 of 9 cases (z-score). The forecast band only knows the signal's own past: Chronos-2 gets the onset right in 5 of 9, ETS in none, and both raise an alarm in the normal run.
+Anomaly interval on the water pump: a forecast band only flags the jump at the start and then follows the new level, so it misses the interval: 0 or 1 of 21, with ETS too. The z-score against a normal reference gets 13.
+So: foundation models help where the task is forecasting or comparing patterns. For finding anomalies, a comparison with a normal reference is better than a forecast band, classical or foundation.
+Timestral was included for the comparison; its licence for KIT is still open.
+""")
+rows = [["Task (tools alone)", "Classical", "Foundation model", "Better"],
+        ["Bearing condition (40)", "38 features", "40 Chronos-2 embeddings", ("foundation", {"bg": SAND})],
+        ["Energy tomorrow (60)", "15 same day last week, 10 ETS", "21 TiRex-2 with calendar, 19 Chronos-2", ("foundation", {"bg": SAND})],
+        ["Fault onset ±0.5 h (9 faults)", "8 z-score vs normal run", "5 Chronos-2 band, false alarm in normal run", "classical"],
+        ["Anomaly interval (21)", "13 z-score vs normal", "0 Chronos-2 band, 1 TiRex-2 band", "classical"]]
+table(s, 0.6, 1.5, [3.3, 3.2, 4.0, 1.63], [0.5] + [0.7] * 4, rows, size=15, pad=0.12)
+text(s, 0.6, 4.95, 12.13, 0.4, "Correct cases per task. Same cases and script for both; no LLM. Bearings, energy, anomaly interval: held-out cases; fault onset: cases with 8 h of normal history.",
+     size=12, color=GREY)
+for i, (head, sub, bg, c) in enumerate([
+        ("Forecasting, patterns", "foundation models help, more with known future inputs", PETROL, WHITE),
+        ("Finding anomalies", "compare with a normal reference; a forecast band only sees the jump", TINT, INK),
+        ("Next", "check if the agent picks the better model by itself", TINT, INK)]):
+    box(s, 0.6 + i * 4.143, 5.6, 3.843, 1.2, [[(head, {**B, "size": 16})], sub], bg=bg, color=c, size=14, after=2, pad=0.15)
+
+# ---------------------------------------------------------------- 14 what we learn
 s = slide(prs, layout, "Improving the tools with agent runs", """
 We run agents on the datasets, look at where they fail, improve the tools and run again.
 The table shows typical problems and what we can change.
 Example for wrong arguments: in earlier runs about one in six tool calls failed, mainly because the agent could not see the arguments. We fixed this and replayed 1123 logged calls. Rejected calls went from 190 to 93, and silently misread calls from 17 to 0.
-Example for tool results: in the run from the previous slide, only 3 of 9 engines with more than 100 cycles left were correct. These engines still look healthy, so this is difficult.
+Example for tool results: engines with more than 100 cycles left are often wrong. They still look healthy, so this is difficult.
 Overfitting: if we improve the tools on the same tasks that we report, they may only get better on our own tests. This is why we need many datasets and held-out data. With many datasets we see if a change helps on several tasks. With held-out cases we see if it works on new cases of the same kind. With held-out datasets we see if it works on a plant that we did not use before. Pilot data would be the best test for this.
 The skill text and the tool descriptions can be overfitted too.
-The 40 engines were held out when we built estimate_rul. Now we have seen them, so we need new engines if we change the tool because of this result. We do not have a held-out dataset yet.
+For remaining life we used a separate dataset (FD003) that nobody looked at during development.
 If asked: in a small earlier comparison on the dosing line, all tools got 7 of 15 and basic viewing tools 9 of 15. This is too small to say if the tools help.
 """)
 for i, (head, sub) in enumerate([("Run agents", "on many datasets"), ("Find failures", "in logs and answers"), ("Improve tools", "interface and models"), ("Run again", "on fresh cases")]):
@@ -566,19 +636,19 @@ text(s, 0.6, 5.4, 12.13, 0.4, [[("Avoiding overfitting", B)]], size=20, color=PE
 for i, (head, sub, bg, c) in enumerate([
         ("Many datasets", "a change should help on several tasks", TINT, INK),
         ("Held-out cases", "improve on some cases, test on others", TINT, INK),
-        ("Held-out datasets (planned)", "not used during development, later pilot data", PETROL, WHITE)]):
+        ("Held-out datasets", "not used during development (FD003 done), later pilot data", PETROL, WHITE)]):
     box(s, 0.6 + i * 4.143, 5.9, 3.843, 1.0, [[(head, {**B, "size": 16})], sub], bg=bg, color=c, size=14, after=2, pad=0.15)
 
-# ---------------------------------------------------------------- 13 status and next steps
+# ---------------------------------------------------------------- 15 status and next steps
 s = slide(prs, layout, "Status and next steps", """
 A large part of the tool suite is built. 9 of the 12 tasks on the model slide have at least one working tool. We continue to improve the tools with agent runs on the datasets.
-Next we want to run the Python-only baseline on the same 40 engines and then compare all four agents. We also want to try weaker LLMs such as SUPSI's Qwen, because we expect that tools help them most. In parallel we build the planned tools and fixed checks.
+Next we want to run the agent with foundation models on all datasets and our own simulators, and build new held-out cases to measure the next improvements. We also want to try weaker LLMs such as SUPSI's Qwen, because we expect that tools help them most. In parallel we build the planned tools and fixed checks.
 Later we want to combine our tools with SUPSI's plant model. It knows which signals belong together, and our tools can check if they still match. We also want to use pilot data.
-About results: in the first test the agent used the right tool and was better than two simple methods. We still have to test if it is better than an agent with its own Python.
+About results: the agent reaches the level of the tools alone on two datasets and beats the simple rules on most. Foundation models help for forecasting and bearings, not for finding anomaly intervals.
 """)
 for i, (head, items, bg, c) in enumerate([
-        ("Done", ["Analysis of problems, tasks and models", "19 tools behind an MCP server", "9 of 12 tasks have a working tool", "Datasets and first agent result"], TINT, INK),
-        ("Next", ["Compare with the Python-only agent", "Try weaker LLMs, e.g. SUPSI's Qwen", "Build the planned tools", "Add tool cards and fixed rules"], PETROL, WHITE),
+        ("Done", ["Analysis of problems, tasks and models", "19 tools behind an MCP server", "9 of 12 tasks have a working tool", "Datasets and first agent results"], TINT, INK),
+        ("Next", ["Agent with foundation models on all datasets", "Try weaker LLMs, e.g. SUPSI's Qwen", "Build the planned tools", "Add tool cards and fixed rules"], PETROL, WHITE),
         ("Later", ["Combine with SUPSI's plant model", "Test on data from a pilot"], SAND, INK)]):
     box(s, 0.6 + i * 4.215, 1.45, 3.7, 3.3, [[(head, {**B, "size": 24})]] + items, bg=bg, color=c, size=16, after=9,
         pad=0.25, anchor=MSO_ANCHOR.TOP)

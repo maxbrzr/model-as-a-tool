@@ -34,6 +34,15 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import mcp_server_stdio, mcp_tools
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def skill_text(tools: list[str]) -> str:
+    """The skill from "Which tool for which question" on, without the rows for tools the agent lacks."""
+    md = (ROOT / "skills" / "time-series-tools" / "SKILL.md").read_text()
+    body = md[md.index("## Which tool for which question"):]
+    known = set(ALL_TOOLS) | {"register_dataset", "find_similar", "classify_window", "estimate_rul"}
+    hidden = known - set(tools)
+    return "\n".join(line for line in body.splitlines() if not any(f"`{h}" in line for h in hidden))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # for pi_agent
 BUILD = ROOT / "evals" / "build"
 
@@ -177,11 +186,13 @@ def root_cause_scorer():
 
 @task
 def dosing_diagnosis(harness: str = "pi", condition: str = "tools", tool_budget: int = 30,
-                     max_messages: int = 200, build: str | None = None, images: bool = False) -> Task:
+                     max_messages: int = 200, build: str | None = None, images: bool = False,
+                     skill: bool = True) -> Task:
     """harness: 'pi' (pi in Docker, one container per incident, tools via `mat call`) or
     'inspect' (Inspect's built-in react agent with MCP tools; supports the ablation conditions).
     tool_budget: tool calls before a forced final report. max_messages: safety net only.
-    images=True also offers plot_series (only for vision-capable models, inspect harness)."""
+    images=True also offers plot_series (only for vision-capable models, inspect harness).
+    skill: give Inspect's agent the skill text (as the benchmark tasks do; pi reads the skill itself)."""
     if harness == "pi":
         if condition != "tools":
             raise ValueError("the pi harness runs the 'tools' condition only; use harness=inspect for ablations")
@@ -189,7 +200,9 @@ def dosing_diagnosis(harness: str = "pi", condition: str = "tools", tool_budget:
 
         agent_solver = pi_agent(INSTRUCTIONS, FINAL_REPORT, lambda t: parse_element(t) is not None, tool_budget)
     elif harness == "inspect":
-        agent_solver = incident_agent(condition, images, tool_budget)
+        instr = INSTRUCTIONS + "\n" + skill_text(ALL_TOOLS if images else [t for t in ALL_TOOLS if t != "plot_series"]) \
+            + "\n" if skill and condition == "tools" else None
+        agent_solver = incident_agent(condition, images, tool_budget, instructions=instr)
     else:
         raise ValueError("harness must be 'pi' or 'inspect'")
     return Task(
@@ -197,5 +210,6 @@ def dosing_diagnosis(harness: str = "pi", condition: str = "tools", tool_budget:
         solver=agent_solver,
         scorer=root_cause_scorer(),
         message_limit=max_messages,
-        metadata={"harness": harness, "condition": condition, "images": images, "tool_budget": tool_budget},
+        metadata={"harness": harness, "condition": condition, "images": images, "tool_budget": tool_budget,
+                  "skill": skill if harness == "inspect" else None},
     )

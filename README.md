@@ -91,7 +91,21 @@ used `estimate_rul` since (see below), but not `characterize_change`, nor the `r
 **First agent run with `estimate_rul` (2026-12-03):** 40 random fresh C-MAPSS engines (`n_cases=40`, seed 0),
 Inspect's agent, classical tools, one attempt: 22/40, mean error 24 cycles. On the same engines: hand-written
 pandas method 16/40, mean fleet life 13/40, `estimate_rul` without an agent 22/40. The agent used it in all 40
-cases and reported its number. The Python-only baseline hasn't been run on these cases yet.
+cases and reported its number. Same engines with `kit.mistral-small-4-119b-a8b` (2026-12-07, log in `logs/rul_tools_mistral`): also 22/40,
+the same 22 engines, mean error 24 cycles, 1–2 calls per case. The Python-only baseline hasn't been run on these cases yet.
+
+**`estimate_rul` changed (2026-12-08):** `recommended_rul` is now the regression estimate alone, no longer the mean
+of regression and similarity. Chosen on a development set of C-MAPSS *training* engines
+([scripts/rul_dev.py](scripts/rul_dev.py), 3 draws of 300 cases): 57–60 % within 20 cycles instead of 52–53 %,
+mean error 19–20 instead of 24–25, no upward bias. The results above are from before the change. Not yet
+measured on benchmark cases: the 80 fresh FD001 engines are seen, so report it on a new dataset (e.g. FD003).
+
+**Held-out check on C-MAPSS FD003 (2026-12-08):** all 94 FD003 test engines with ≥ 60 cycles
+(`cmapss_fd003_rul`, built with `build_benchmarks.py --fresh cmapss_fd003`), nobody had looked at them before.
+Inspect's agent, `kit.mistral-small-4-119b-a8b`, classical tools: 56/94, mean error 22 cycles, 1.4 calls per case
+(log in `logs/fd003_tools_mistral`). Without an LLM on the same engines: mean fleet life 29/94, hand-written
+pandas method 41/94, old `estimate_rul` (mean of both estimates) 48/94 (mean error 30), new `estimate_rul` 58/94
+(mean error 21). Python-only agent: not run yet.
 
 ## What the agent does with the tools
 
@@ -165,6 +179,53 @@ tools. The first three rows are the v3 run (2026-11-30), the others v4
 (2026-12-01). Recipes: [evals/tool_baseline.py](evals/tool_baseline.py).
 
 ¹ **Optimistic:** developed on these same cases. The next table has the fair check.
+
+### Agent vs tools alone on the fresh cases (2026-12-08)
+
+Same 211 fresh cases for both. Agent: Inspect's agent, `kit.mistral-small-4-119b-a8b`, classical models only (no
+workers were running), one attempt. Tools alone: [evals/tool_baseline.py](evals/tool_baseline.py), no LLM.
+Logs in `logs/fresh_mistral_*` and `logs/tool_baseline_fresh_2026-12-08.txt`.
+
+| Benchmark | Agent | Tools alone (best recipe) | Simple reference | Bottleneck |
+|---|---|---|---|---|
+| C-MAPSS FD001, remaining life | 49/80 | 48/80 `estimate_rul` | 28/80 mean fleet life | the tool: the agent reports its number |
+| CWRU, bearing condition | 26/40 | 38/40 `classify_window` | – | the agent: all 14 misses used `find_similar` instead of `classify_window` |
+| SKAB, anomaly timing | 10/21 | 13/21 signal-picking recipe | 10/21 z-score | the agent, partly |
+| TEP, which fault | 3/10 | no recipe names a fault | – | a missing tool, and the agent |
+| Steel, energy tomorrow | 4/60 | 15/60 seasonal naive (weekly) | 15/60 same weekday last week | the tool interface: `forecast` gives 96 values but no daily total, so the agent adds a few by hand |
+
+C-MAPSS FD001 uses the new `estimate_rul`; these engines were seen while choosing it (on training engines), so
+the held-out number is FD003 above.
+
+**After two fixes, with foundation models (2026-12-08, same cases, now seen):** (1) `forecast` returns
+`over_horizon.sum_of_medians`, and the skill says to use it for totals; (2) the skill and the tool descriptions send
+"which labelled condition is this?" to `classify_window`, not `find_similar`. Workers running (Chronos-2, TiRex-2,
+Toto 2, TimesFM 2.5, Timestral), `models=foundation`. Logs in `logs/fresh_mistral_fm_fix_*`.
+
+| Benchmark | Agent before | Agent after | Tools alone |
+|---|---|---|---|
+| CWRU | 26/40 | **38/40** (`classify_window` in every case) | 38/40 |
+| Steel | 4/60 (mean error 77 %) | **16/60** (mean error 44 %, median 18 %) | 20/60 Chronos-2 with the calendar, 15/60 same weekday last week |
+
+Steel changed two things at once (the total and the foundation models), so the run doesn't say how much each
+contributed. The agent gave Chronos-2 the calendar (`future_covariates`) in only 27 of 60 cases, which may explain
+the gap to 20/60.
+
+### Classical vs foundation models, tools alone (2026-12-08)
+
+[evals/fm_vs_classical.py](evals/fm_vs_classical.py): the same fixed recipe per case, only the model inside the tool
+changes, no LLM. All five workers running. Logs in `logs/fm_vs_classical_*.txt`.
+
+| Task | Classical | Foundation | Better |
+|---|---|---|---|
+| CWRU, 40 fresh cases, `classify_window` | features 38/40, shape 29/40 | Chronos-2 embeddings **40/40** | foundation |
+| Steel, 60 fresh cases, `forecast` total | seasonal naive (weekly) 15/60, ETS 10/60 | TiRex-2 + calendar **21/60**, Chronos-2 + calendar 20, Chronos-2 19, TiRex-2 19, Timestral 18–19, Toto 2 15, TimesFM 2.5 14 | foundation, best with the calendar |
+| TEP, 10 default cases (onset 8 h), detection and onset | T² and z-score vs the normal run: 10/10 detected, onset within 0.5 h z-score 8/9, T² 6/9 | `forecast_band` per signal: Chronos-2 onset 5/9, ETS 0/9 (both alarm 1–2 h early); both flag the normal run | classical with a normal reference |
+| SKAB, 21 fresh cases, anomaly interval (picked signal) | z-score **13/21** | `forecast_band` Chronos-2 0/21, TiRex-2 1/21 (ETS 0/21) | classical |
+
+`forecast_band` forecasts from the signal's own past: it flags the jump at an anomaly's start and then follows the new
+level, so it misses sustained anomalies (SKAB) and can't see a fault active from the first sample (the fresh TEP
+cases, hence the default ones here). Timestral ran with `MAT_ALLOW_RESTRICTED=1`; its licence for KIT is still open.
 
 ### The new tools on fresh cases (no LLM)
 

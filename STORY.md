@@ -227,6 +227,7 @@ interesting result is **which kind of tool helps with which kind of task**, not 
 | Datasets prepared | done |
 | First trial runs with an agent | done, small |
 | First agent result with the tool suite (remaining life, 40 engines) | done |
+| Improved remaining-life tool, checked on 94 unseen engines (FD003) with Mistral Small 4 | done |
 | Python-only baseline on the same engines, then all four agents | **next** |
 | Weaker and different LLMs, e.g. SUPSI's Qwen | next |
 | Combination with SUPSI's plant model | later |

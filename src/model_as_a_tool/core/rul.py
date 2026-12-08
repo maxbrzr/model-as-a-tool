@@ -7,6 +7,8 @@ Two estimators, both trained only on the given fleet (units that ran until failu
   similarity  a 1-D health index (regression of life fraction on the sensors) for every unit; the
               unit's recent trajectory is matched against each fleet unit's, RUL = what that
               fleet unit had left at the matching point.
+
+recommended_rul is the regression estimate; the similarity estimate is returned as context.
 """
 
 from __future__ import annotations
@@ -107,9 +109,12 @@ def estimate_rul(unit: str, fleet: list[str], signals: list[str] | None = None, 
         "similarity": {"rul": round(sim, 1), "range": [int(ruls.min()), int(ruls.max())],
                        "matches": sorted(matches, key=lambda m: m["fit_mse"])},
         "health_index_now": round(float(hi_u[-1]), 3),
-        "recommended_rul": round(sim if capped else 0.5 * (reg + sim), 1),
-        "note": ("regression is capped: the unit still looks healthy, RUL is at least ~cap; the similarity "
-                 "estimate is used" if capped else "mean of regression and similarity estimates")
+        # The regression estimate alone: on held-out training engines (scripts/rul_dev.py) it beat the
+        # mean of regression and similarity (about 59 % vs 53 % within 20 cycles, no upward bias).
+        "recommended_rul": round(reg, 1),
+        "note": ("regression is near its cap: the unit still looks healthy, the RUL is probably at least "
+                 "about the cap and cannot be pinned down more closely from the sensors yet"
+                 if capped else "regression estimate; the similarity estimate is extra context and less accurate")
                 + ". health_index 0 = new, 1 = at failure (fleet scale).",
     }
     out["result_id"] = save_result("rul", out, {"tool": "estimate_rul", "unit": unit, "fleet": fleet,

@@ -120,6 +120,11 @@ def forecast(ref: str, horizon: int, model: str = "auto", quantiles: list[float]
              **{f"q{qq}": float(values[j, i]) for j, qq in enumerate(q)}}
             for i in picks
         ],
+        # Totals over all steps, so questions like "energy use tomorrow" need no arithmetic on the
+        # 8 summary points (agents added a few of them by hand and got totals 10x too small).
+        "over_horizon": {"sum_of_medians": float(np.sum(mid)), "mean_of_medians": float(np.mean(mid)),
+                         "min_median": float(np.min(mid)), "max_median": float(np.max(mid)),
+                         "note": f"over all {horizon} steps; summary lists only some steps"},
         "median_change_over_horizon": float(mid[-1] - last),
         "mean_interval_width": float(np.mean(values[-1] - values[0])),
         "limit_crossings": _limit_crossings(t_future, values, q, series_meta(SeriesRef.parse(ref))),

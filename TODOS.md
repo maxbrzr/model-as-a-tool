@@ -60,8 +60,29 @@ and mean error, pairwise per case, plus tokens. Report the result whichever way 
 - [x] `evals/compare.py`: pairwise comparison, mean error, confidence interval, tokens
 - [x] Smoke test on 2 default cases (not counted, `estimate_rul` was tuned on these): both agents ran without errors. Python only 1/2, 18 calls per case; tools 2/2, 2 calls per case. Expect about 900 LLM requests for the 40 cases
 - [x] Tool agent on the 40 fixed engines (decided 2026-12-03, before any result: run this part now, for the talk): 22/40, mean error 24, 138 LLM requests, log in `logs/rul_tools`
+- [x] Same tool run with Mistral Small 4 (KIT, 2026-12-07): 22/40, the same 22 engines, mean error 24, log in `logs/rul_tools_mistral`
+- [x] `estimate_rul` recommends the regression estimate (2026-12-08), chosen on training-engine dev cases (`scripts/rul_dev.py`): 57–60 % instead of 52–53 %. Not yet measured on benchmark cases
+- [x] Report the changed `estimate_rul` on unseen data: C-MAPSS FD003, 94 engines (2026-12-08). Agent (Mistral) 56/94; tool alone 58/94, old tool 48/94, pandas 41/94, mean life 29/94. FD003 is now seen too
+- [ ] Python only on the 94 FD003 engines (same harness and LLM)
+- [ ] For healthy engines, answer with a lower bound ("at least ~cap cycles") instead of one number
 - [ ] Python only on the same 40 engines, later (about 1.5 h, about 720 requests). Until then: no claim that tools beat Python
 - [ ] Don't tune `estimate_rul` on the fresh cases before the Python run
+
+### From the agent vs tools-alone run (2026-12-08, README)
+
+- [x] `forecast`: return totals over the horizon (`over_horizon`), skill line for totals. Steel with foundation models: 4/60 → 16/60 (2026-12-08)
+- [x] CWRU: skill and tool descriptions send labelled-condition questions to `classify_window`: 26/40 → 38/40 (2026-12-08)
+- [ ] Steel: get the agent to pass the calendar as `future_covariates` (27/60 cases did); tools alone with it 20/60
+- [ ] Steel: separate the effect of the total from the foundation models (classical run with the fix)
+- [ ] SKAB: put the signal-picking recipe in the skill (agent 10/21, recipe 13/21)
+- [ ] TEP: a tool that matches a change against known fault patterns (agent 3/10)
+- [ ] After changes: rerun on new cases, these fresh ones are seen now
+
+### From classical vs foundation, tools alone (2026-12-08, README)
+
+- [ ] Tell the agent when foundation models help: embeddings for `classify_window`, calendar covariates for `forecast`; not `forecast_band` for anomaly intervals
+- [ ] `forecast_band`: compare against a normal reference (or say in its description that it only catches jumps)
+- [ ] Agent with foundation models on SKAB, TEP, dosing and forecast tasks (about 700 requests)
 
 ### Docs
 

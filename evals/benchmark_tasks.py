@@ -4,6 +4,7 @@
   skab_anomaly    SKAB pump rig: anomaly interval, given a labelled run      -> interval IoU >= 0.5
   cwru_bearing    CWRU vibration: bearing condition from labelled examples   -> choice
   cmapss_rul      NASA C-MAPSS: remaining useful life                        -> |error| <= 20 cycles
+  cmapss_fd003_rul  C-MAPSS FD003, held out for reporting                    -> |error| <= 20 cycles
   steel_energy    UCI steel plant (real): next-day kWh                       -> |error| <= 10 %
 
 Same harnesses and switches as the other evals (harness=pi|inspect, models=foundation|classical,
@@ -35,7 +36,7 @@ from inspect_ai.solver import TaskState
 from inspect_ai.tool import python
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dosing_task import ALL_TOOLS, _n_tool_calls, incident_agent  # noqa: E402
+from dosing_task import ALL_TOOLS, _n_tool_calls, incident_agent, skill_text  # noqa: E402
 from pi_agent import pi_agent  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,14 +62,6 @@ End your answer with exactly the line(s) the question asks for.
 """
 
 PYTHON_SANDBOX = ("docker", str(Path(__file__).resolve().parent / "python_sandbox" / "compose.yaml"))
-
-
-def skill_text(tools: list[str]) -> str:
-    """The skill from "Which tool for which question" on, without the rows for tools the agent lacks."""
-    md = (ROOT / "skills" / "time-series-tools" / "SKILL.md").read_text()
-    body = md[md.index("## Which tool for which question"):]
-    hidden = {"register_dataset", "plot_series"} - set(tools)
-    return "\n".join(line for line in body.splitlines() if not any(f"`{h}" in line for h in hidden))
 
 
 FINAL = ("Your tool budget is used up. Do not call any more tools. Give your final answer now, ending "
@@ -211,6 +204,14 @@ def cwru_bearing(harness: str = "pi", models: str = "foundation", tool_budget: i
 def cmapss_rul(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None,
                   condition: str = "tools", n_cases: int | None = None, case_seed: int = 0, sandbox: str | None = None):
     return _task("cmapss", harness, models, tool_budget, build, condition, n_cases, case_seed, sandbox)
+
+
+@task
+def cmapss_fd003_rul(harness: str = "pi", models: str = "foundation", tool_budget: int = 30, build: str | None = None,
+                     condition: str = "tools", n_cases: int | None = None, case_seed: int = 0, sandbox: str | None = None):
+    """Held-out C-MAPSS FD003 cases, for reporting only. Build: build_benchmarks.py --fresh cmapss_fd003."""
+    return _task("cmapss_fd003", harness, models, tool_budget, build or str(BUILD.parent / "build_fresh"), condition,
+                 n_cases, case_seed, sandbox)
 
 
 @task

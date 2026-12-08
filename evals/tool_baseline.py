@@ -219,7 +219,7 @@ def steel(row):
     return res
 
 
-RUNNERS = {"tep": tep, "skab": skab, "cwru": cwru, "cmapss": cmapss, "steel": steel}
+RUNNERS = {"tep": tep, "skab": skab, "cwru": cwru, "cmapss": cmapss, "steel": steel, "cmapss_fd003": cmapss}
 
 
 def main(benches):
@@ -248,4 +248,4 @@ def main(benches):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or list(RUNNERS))
+    main(sys.argv[1:] or [b for b in RUNNERS if b != "cmapss_fd003"])

@@ -30,7 +30,7 @@ from inspect_ai.scorer import CORRECT, INCORRECT, Score, Target, accuracy, mean,
 from inspect_ai.solver import TaskState
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dosing_task import ALL_TOOLS, _n_tool_calls, incident_agent  # noqa: E402
+from dosing_task import ALL_TOOLS, _n_tool_calls, incident_agent, skill_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "evals" / "build_forecast"
@@ -116,7 +116,8 @@ def forecast_scorer():
 
 @task
 def forecast_questions(harness: str = "pi", models: str = "foundation", kinds: str = "energy,early",
-                       tool_budget: int = 25, max_messages: int = 200, build: str | None = None) -> Task:
+                       tool_budget: int = 25, max_messages: int = 200, build: str | None = None,
+                       skill: bool = True) -> Task:
     if models not in ("foundation", "classical"):
         raise ValueError("models must be 'foundation' or 'classical'")
     tools = [t for t in ALL_TOOLS if t != "plot_series"] + ["find_similar", "classify_window"]
@@ -129,10 +130,12 @@ def forecast_questions(harness: str = "pi", models: str = "foundation", kinds: s
         env = {} if models == "foundation" else {"MAT_WORKERS": ""}
         if models == "foundation" and not os.environ.get("MAT_WORKERS"):
             raise RuntimeError("models=foundation needs MAT_WORKERS pointing at running workers")
-        solver = incident_agent("tools", False, tool_budget, instructions=INSTRUCTIONS, has_answer=has_answer,
+        instr = INSTRUCTIONS + "\n" + skill_text(tools) + "\n" if skill else INSTRUCTIONS
+        solver = incident_agent("tools", False, tool_budget, instructions=instr, has_answer=has_answer,
                                 final_report=FINAL_REPORT, env_overrides=env, tools=tools)
     else:
         raise ValueError("harness must be 'pi' or 'inspect'")
     return Task(dataset=_dataset(Path(build) if build else BUILD, kinds.split(",")), solver=solver,
                 scorer=forecast_scorer(), message_limit=max_messages,
-                metadata={"harness": harness, "models": models, "tool_budget": tool_budget})
+                metadata={"harness": harness, "models": models, "tool_budget": tool_budget,
+                          "skill": skill if harness == "inspect" else None})

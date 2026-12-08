@@ -11,6 +11,9 @@ tool server can see, plus an entry in answer_key.json next to the folders.
   cmapss   NASA C-MAPSS FD001: remaining useful life of an engine, with run-to-failure
            histories of other engines for reference.
   steel    UCI steel industry energy (real data): next-day kWh, with the calendar known ahead.
+  cmapss_fd003  NASA C-MAPSS FD003, held out for reporting (2026-12-08): nobody tuned tools, skill or
+           descriptions on it. Two fault modes (HPC and fan). Same question as cmapss, built only
+           into build_fresh (it has no default cases).
 
     uv run python -I benchmarks/build_benchmarks.py            # all, default seeds
     uv run python -I benchmarks/build_benchmarks.py tep cwru   # some
@@ -397,12 +400,44 @@ def build_steel(out: Path, n_cases: int = 8, days_hist: int = 28, seed: int = 6,
     _finish(out, key)
 
 
-BUILDERS = {"tep": build_tep, "skab": build_skab, "cwru": build_cwru, "cmapss": build_cmapss, "steel": build_steel}
+def build_cmapss_fd003(out: Path, n_fleet: int = 6, seed: int = 3, fresh: bool = False) -> None:
+    """Every FD003 test engine with at least 60 cycles, each with its own fleet of training engines."""
+    rng = random.Random(seed)
+    base = RAW / "cmapss" / "data"
+    train, test = _cmapss(base / "train_FD003.txt"), _cmapss(base / "test_FD003.txt")
+    rul = np.loadtxt(base / "RUL_FD003.txt")
+    series_meta = {f"s{i + 1}": {"description": d} for i, d in enumerate(CMAPSS_SENSORS)}
+    series_meta |= {f"setting{i}": {"description": f"operational setting {i}"} for i in (1, 2, 3)}
+    units = sorted(u for u in test["unit"].unique() if (test["unit"] == u).sum() >= 60)
+    key = []
+    for i, u in enumerate(units):
+        eng = test[test["unit"] == u].drop(columns=["unit"]).rename(columns={"cycle": "time"})
+        ds = {"engine": (eng, {"description": "Turbofan engine in service (NASA C-MAPSS FD003, one operating "
+                                              "condition, HPC or fan degradation). Index = operating cycle.",
+                               "series": series_meta})}
+        for j, fu in enumerate(rng.sample(sorted(train["unit"].unique()), n_fleet)):
+            f = train[train["unit"] == fu].drop(columns=["unit"]).rename(columns={"cycle": "time"})
+            ds[f"fleet_{j + 1:02d}"] = (f, {"description": "Another engine of the same type, recorded until "
+                                                           "failure (its last cycle is the failure).",
+                                            "series": series_meta})
+        cid = f"cmapss_fd003_{i:02d}"
+        sha = _write_case(out, cid, ds)
+        q = (f"Dataset `engine` is a turbofan engine in service; it has run {len(eng)} cycles so far. "
+             f"Datasets fleet_01..fleet_{n_fleet:02d} are engines of the same type that ran until failure. "
+             "How many more operating cycles until this engine fails?\n"
+             "End with the line:\nRUL: <number of cycles>")
+        key.append({"id": cid, "benchmark": "cmapss_fd003", "question": q, "sha256": sha, "variant": f"unit{u}",
+                    "scoring": "number_abs", "tolerance": 20, "truth": float(rul[u - 1])})
+    _finish(out, key)
+
+
+BUILDERS = {"tep": build_tep, "skab": build_skab, "cwru": build_cwru, "cmapss": build_cmapss, "steel": build_steel,
+            "cmapss_fd003": build_cmapss_fd003}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("names", nargs="*", default=list(BUILDERS))
+    ap.add_argument("names", nargs="*", default=[n for n in BUILDERS if n != "cmapss_fd003"])
     ap.add_argument("--fresh", action="store_true", help="held-out cases, into benchmarks/build_fresh")
     a = ap.parse_args()
     for name in a.names:
