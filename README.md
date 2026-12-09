@@ -224,6 +224,11 @@ script now passes `--retry-on-error 2`.
 | Dosing, root cause | 7/27 | 17/27 (older run, pi harness) | – | – |
 | Forecast questions | 10/18 | 10/18 | – | – |
 
+**No tools on FD003 (2026-12-09).** The same LLM with only a Python sandbox (`-T condition=python`, 20 engines,
+`logs/2026-12-09_fd003_python`). On those 20 engines: LLM + Python 5/20, mean error 58 cycles, 5.1 calls and
+36k tokens per engine; mean fleet life 5/20, error 54; tool alone 14/20, error 17; agent + tool 15/20, error 17,
+1.6 calls and 27k tokens. Without the tool the LLM is no better than the mean life.
+
 Dosing is the weak spot: in 6 of 7 runs without a fault the agent still names a component, and it mixes up
 `ft_b` and `pump_b`. Steel misses are mostly holidays and unusual days, which the tools alone miss too.
 

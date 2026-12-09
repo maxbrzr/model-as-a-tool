@@ -73,6 +73,7 @@ async def _run_pi(name: str, data_dir: str, session_dir: str, args: list[str], t
            *[x for n in ENV_NAMES for x in ("-e", n)],
            *(["--network", network] if network else []),
            *(["-e", f"MAT_WORKERS={workers}"] if workers else []),
+           *(["-e", "MAT_ALLOW_RESTRICTED"] if os.environ.get("MAT_ALLOW_RESTRICTED") else []),
            "-e", "MAT_LOCAL_SERVER=1",
            "-v", f"{data_dir}:/data:ro", "-v", f"{session_dir}:/sessions",
            "--memory", "4g", "--cpus", "2", "--pids-limit", "512",
