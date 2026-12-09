@@ -75,14 +75,16 @@ and mean error, pairwise per case, plus tokens. Report the result whichever way 
 - [ ] Steel: get the agent to pass the calendar as `future_covariates` (27/60 cases did); tools alone with it 20/60
 - [ ] Steel: separate the effect of the total from the foundation models (classical run with the fix)
 - [ ] SKAB: put the signal-picking recipe in the skill (agent 10/21, recipe 13/21)
-- [ ] TEP: a tool that matches a change against known fault patterns (agent 3/10)
+- [x] TEP: fault log (`history`) in every case, `classify_window` takes examples from another dataset: tools alone 10/10 default, 7/10 fresh (agent 3/10 without the log) (2026-12-08)
+- [x] TEP: agent run with the fault log: 5/10 (tools alone 7/10) (2026-12-09)
+- [ ] Dosing: agent 7/27; it blames a component in 6 of 7 runs without a fault and mixes up `ft_b` and `pump_b`
 - [ ] After changes: rerun on new cases, these fresh ones are seen now
 
 ### From classical vs foundation, tools alone (2026-12-08, README)
 
 - [ ] Tell the agent when foundation models help: embeddings for `classify_window`, calendar covariates for `forecast`; not `forecast_band` for anomaly intervals
 - [ ] `forecast_band`: compare against a normal reference (or say in its description that it only catches jumps)
-- [ ] Agent with foundation models on SKAB, TEP, dosing and forecast tasks (about 700 requests)
+- [x] Agent with foundation models on all seven tasks (2026-12-09, README)
 
 ### Docs
 

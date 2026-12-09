@@ -1,0 +1,51 @@
+{
+  "name": "Helmholtz Blablador",
+  "hosted_at": "FZ Jülich",
+  "docs": "https://sdlaml.pages.jsc.fz-juelich.de/ai/guides/blablador_api_access/#model-aliases",
+  "base_url": "https://api.blablador.fz-juelich.de/v1",
+  "api_key_env": "BLABLADOR_API_KEY",
+  "default_model": "alias-mistral-large",
+  "models_note": "chat models whose tool calls were checked on 2026-12-08; european = model developed in Europe; aliases are re-pointed by Jülich, the name says what they served then",
+  "models": [
+    {
+      "id": "alias-mistral-large",
+      "name": "Mistral 4 Large",
+      "european": true
+    },
+    {
+      "id": "alias-apertus",
+      "name": "Apertus v1.5 70B (Swiss AI)",
+      "european": true
+    },
+    {
+      "id": "alias-large",
+      "name": "Qwen 3.8 Flash Next"
+    },
+    {
+      "id": "alias-code",
+      "name": "Qwen 3.8 27B",
+      "note": "slow (30 s)"
+    },
+    {
+      "id": "alias-fast",
+      "name": "GPT-OSS 120B"
+    },
+    {
+      "id": "alias-huge",
+      "name": "MiMo V2.6 Pro"
+    },
+    {
+      "id": "alias-deepseek-v41-flash-booster",
+      "name": "DeepSeek V4.1 Flash"
+    },
+    {
+      "id": "alias-glm-5.3-flash",
+      "name": "GLM 5.3 Flash"
+    },
+    {
+      "id": "alias-kimi-k3-1m",
+      "name": "Kimi K3.1 Pro",
+      "note": "slow (12 s)"
+    }
+  ]
+}

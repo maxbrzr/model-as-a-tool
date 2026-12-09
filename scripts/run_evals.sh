@@ -5,7 +5,7 @@
 #   scripts/run_evals.sh v3                                   # all tasks
 #   scripts/run_evals.sh v3 evals/benchmark_tasks.py@tep_diagnosis
 #
-# Needs: .env (LLM_BASE_URL, LLM_API_KEY, LLM_MODEL), the pi image, and the model workers
+# Needs: .env (the provider's API key), the pi image, and the model workers
 # running on the docker network mat-eval (see README "Forecasting eval").
 # Extra inspect options can be passed via INSPECT_OPTS, e.g. INSPECT_OPTS="-T models=classical".
 set -euo pipefail
@@ -21,7 +21,8 @@ if [ ${#tasks[@]} -eq 0 ]; then
          evals/benchmark_tasks.py@steel_energy)
 fi
 
-set -a; . ./.env; set +a
+# LLM: PROVIDER=kit|saia|blablador [PROVIDER_MODEL=<id>] (providers/*.json); default KIT Mistral Small 4
+. scripts/provider_env.sh "${PROVIDER:-kit}" "${PROVIDER_MODEL:-}"
 export MAT_EVAL_NETWORK="${MAT_EVAL_NETWORK:-mat-eval}"
 export MAT_EVAL_WORKERS="${MAT_EVAL_WORKERS:-chronos2=http://mat-chronos2:8100,tirex2=http://mat-tirex2:8100,toto2=http://mat-toto2:8100,timesfm25=http://mat-timesfm25:8100,timestral=http://mat-timestral:8100}"
 PARALLEL="${PARALLEL:-2}"

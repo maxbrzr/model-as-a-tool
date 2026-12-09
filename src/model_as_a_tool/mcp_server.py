@@ -295,7 +295,8 @@ def classify_window(series: StrList, examples: list[dict], start: Time | None = 
     """Label periods from a few operator examples, without training data. Use this whenever labelled
     examples of the conditions exist and the question is which condition a window or recording shows.
     examples: [{"label": "normal", "start": ..., "end": ...}, {"label": "clogging", ...}] (2+ labels;
-    several examples per label help). Classify given `windows` [{"start", "end"}], or scan
+    several examples per label help; an example may add "dataset": "<name>" to take its window from
+    another dataset with the same series names, e.g. a log of past faults). Classify given `windows` [{"start", "end"}], or scan
     [start, end] and get labelled segments. Periods unlike every example are labelled 'unknown'.
     method: 'features' (default), 'shape' or 'embedding' (with model='chronos2' when a worker with
     embeddings=true runs; the most accurate on vibration)."""

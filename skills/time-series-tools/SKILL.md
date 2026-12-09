@@ -52,6 +52,7 @@ Windows default sensibly: reference = first 25% of data, test = the rest.
 | Does a known plan matter (shifts, setpoints, maintenance, weekday/holiday calendar)? | If such a series exists, always pass it: `forecast(..., future_covariates=["ds/plan"])` with a model that has `covariates: true` (tirex2, chronos2, timestral). Foundation models beat ETS and seasonal naive on daily-total forecasts |
 | "It looked like this last Tuesday" | `find_similar` (query window = the user's example) |
 | The user labels a few example periods, or there are labelled recordings of each condition and the question is which one this is | `classify_window` (not `find_similar`; scan a period; "unknown" = unlike every example). If a model with `embeddings: true` is available (`list_models`), use `method="embedding", model="chronos2"`: most accurate on vibration |
+| Which fault is it? (a log of past runs with known faults exists) | Find the onset (`detect_anomalies`, `hotelling_t2` against the normal run), then `classify_window` with `windows=[{onset, end}]` on the ~20 signals that moved most against normal (`compare_windows`); examples: 4-hour pieces of every labelled segment, each with `"dataset": "<log>"`, at least one label `none`. Don't guess the fault from top contributors alone |
 | Show me | `plot_series` (add `result_overlay` to draw a forecast) |
 
 ## Diagnosis pattern

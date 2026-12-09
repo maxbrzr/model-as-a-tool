@@ -191,11 +191,41 @@ Logs in `logs/fresh_mistral_*` and `logs/tool_baseline_fresh_2026-12-08.txt`.
 | C-MAPSS FD001, remaining life | 49/80 | 48/80 `estimate_rul` | 28/80 mean fleet life | the tool: the agent reports its number |
 | CWRU, bearing condition | 26/40 | 38/40 `classify_window` | – | the agent: all 14 misses used `find_similar` instead of `classify_window` |
 | SKAB, anomaly timing | 10/21 | 13/21 signal-picking recipe | 10/21 z-score | the agent, partly |
-| TEP, which fault | 3/10 | no recipe names a fault | – | a missing tool, and the agent |
+| TEP, which fault | 3/10 | no recipe named a fault then; with the fault log added later: 7/10 (below) | – | a missing tool, and the agent |
 | Steel, energy tomorrow | 4/60 | 15/60 seasonal naive (weekly) | 15/60 same weekday last week | the tool interface: `forecast` gives 96 values but no daily total, so the agent adds a few by hand |
+
+**TEP fault log (2026-12-08).** Each TEP case now has a third dataset, `history`: labelled past runs of
+every fault and of normal operation, from the other half of the Braatz data (default cases: the training
+runs; fresh cases: the test runs from the fault onset at 8 h), so never the run being diagnosed.
+`classify_window` accepts examples from another dataset (`"dataset": "history"` per example). Recipe (tools
+alone): onset by T² against the normal run, then `classify_window` from the onset to the end, on the 20
+signals that moved most against normal, with 4-hour examples of every segment. Result: **10/10** on the
+default cases, **7/10** on the fresh ones (IDV4 → none, IDV13 → IDV1, the normal run → IDV11, because T²
+flags it). All 52 signals: 8/10 and 6/10; 2-hour examples are too short (mostly "unknown"). Chronos-2
+embeddings were too slow for one tool call (more than 10 minutes on CPU) and were not scored. The skill has a
+row for this. The question changed (it mentions the log), so the agent's 3/10 is from the version without it.
 
 C-MAPSS FD001 uses the new `estimate_rul`; these engines were seen while choosing it (on training engines), so
 the held-out number is FD003 above.
+
+**Full run, 2026-12-09.** All seven tasks in one run: Mistral Small 4 (KIT), Inspect's agent, foundation
+models available (`models=foundation`), the skill in every task, one attempt per case, about 25 minutes
+(`scripts/run_all_foundation.sh`, logs in `logs/2026-12-09_*`). Steel stopped once at 43/60 because the
+model returned an empty message that vLLM then rejected; the rest ran with `inspect eval-retry`, and the
+script now passes `--retry-on-error 2`.
+
+| Task | Agent | Before (agent) | Tools alone | Simple rule |
+|---|---|---|---|---|
+| C-MAPSS FD003, remaining life (unseen) | 58/94, mean error 21.8 | 56/94 | 58/94 | 29/94 mean life |
+| CWRU, bearing condition | 39/40 | 38/40 | 40/40 Chronos-2 embedding, 38/40 features | – |
+| Steel, energy tomorrow | 16/60 (calendar passed in 53/60) | 16/60 (27/60) | 20/60 Chronos-2 with calendar | 15/60 same weekday last week |
+| SKAB, anomaly timing | 12/21 | 10/21 | 13/21 | 10/21 z-score |
+| TEP, which fault (now with fault log) | 5/10, `classify_window` in 10/10 | 3/10 without log | 7/10 | – |
+| Dosing, root cause | 7/27 | 17/27 (older run, pi harness) | – | – |
+| Forecast questions | 10/18 | 10/18 | – | – |
+
+Dosing is the weak spot: in 6 of 7 runs without a fault the agent still names a component, and it mixes up
+`ft_b` and `pump_b`. Steel misses are mostly holidays and unusual days, which the tools alone miss too.
 
 **After two fixes, with foundation models (2026-12-08, same cases, now seen):** (1) `forecast` returns
 `over_horizon.sum_of_medians`, and the skill says to use it for totals; (2) the skill and the tool descriptions send
@@ -394,9 +424,9 @@ docker compose --profile harness run --rm opencode run "Bottles fail the Brix ch
 docker compose --profile harness run --rm pi -p "..."
 ```
 
-The LLM runs outside the containers (Ollama or vLLM). Set `LLM_BASE_URL` and
-`LLM_MODEL` for opencode; edit [harness/pi/models.json](harness/pi/models.json)
-for pi.
+The LLM runs outside the containers. Pick it with
+`. scripts/provider_env.sh <kit|saia|blablador> [model]` before `docker compose`;
+that sets `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`, which opencode and pi read.
 
 Harness files:
 
@@ -454,15 +484,21 @@ With `harness=inspect`, there are three conditions, for the ablation:
   `view_series`, so the agent has to reason over raw values.
 - **`no_relation`**: all tools except `relation_check`.
 
-**LLM endpoint.** Any OpenAI-compatible endpoint works, including KIT's LLM
-service. Copy `.env.example` to `.env` (it's git-ignored) and set
-`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`. The same three variables drive
-Inspect (`openai-api/llm/...`), opencode and pi.
+**LLM endpoint.** Three German research providers are set up in
+[providers/](providers): KIT KI-Toolbox (`kit`, the default, Mistral Small 4),
+GWDG SAIA (`saia`, Mistral Large 4) and Helmholtz Blablador (`blablador`,
+Mistral 4 Large). Each JSON gives the endpoint, the key variable, a default model
+and the chat models whose tool calls were checked. `.env` (git-ignored, see
+`.env.example`) holds only the keys: `KIT_API_KEY`, `SAIA_API_KEY`,
+`BLABLADOR_API_KEY`. `. scripts/provider_env.sh <provider> [model]` sets
+`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`, which drive Inspect
+(`openai-api/llm/$LLM_MODEL`), opencode and pi. The run scripts take
+`PROVIDER=<name> PROVIDER_MODEL=<id>`.
 
 ```bash
 uv sync --extra eval --extra plot
 uv run python evals/make_incidents.py                      # 9 runs x 3 seeds -> evals/build/
-set -a; source .env; set +a
+. scripts/provider_env.sh                                 # kit; or: saia, blablador [model]
 uv run inspect eval evals/dosing_task.py --model openai-api/llm/$LLM_MODEL            # pi, all tools
 uv run inspect eval evals/dosing_task.py --model openai-api/llm/$LLM_MODEL -T harness=inspect -T condition=primitives
 uv run inspect view                                        # transcripts, scores, tool calls

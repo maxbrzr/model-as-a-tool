@@ -145,14 +145,21 @@ def classify_window(series: list[str], examples: list[dict], start=None, end=Non
                     model: str | None = None) -> dict[str, Any]:
     """Label windows from a few labelled examples (k-nearest neighbours).
 
-    examples: [{"label": "normal", "start": ..., "end": ...}, ...] (at least 2 labels).
+    examples: [{"label": "normal", "start": ..., "end": ...}, ...] (at least 2 labels). An example may name
+    another "dataset" (e.g. a log of past incidents) with the same series names; its window is read there.
     Either classify given `windows` ([{"start", "end"}], resampled to the working length) or
     scan [start, end] with windows of half the shortest example's length. Windows far from every example are labelled 'unknown'.
     """
     df = get_frame(series)
     if len({e["label"] for e in examples}) < 2:
         raise ValueError("give examples for at least two labels (e.g. 'normal' and the fault)")
-    ex_wins = [_window(df, e["start"], e["end"]) for e in examples]
+    def ex_frame(e):
+        ds = e.get("dataset")
+        if not ds:
+            return df
+        return get_frame([f"{ds}/{r.split('/', 1)[1]}" if "/" in r else f"{ds}/{r}" for r in series])
+
+    ex_wins = [_window(ex_frame(e), e["start"], e["end"]) for e in examples]
     # Window length: half the shortest example, so every example yields several overlapping
     # training windows (a single window per label makes feature scaling meaningless).
     m = int(max(8, min(w.shape[1] for w in ex_wins) // 2))

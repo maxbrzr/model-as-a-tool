@@ -1,5 +1,5 @@
 # One tool server, interchangeable harnesses. The LLM runs outside, behind any
-# OpenAI-compatible endpoint (KIT LLM service, vLLM, Ollama): set LLM_BASE_URL / LLM_API_KEY / LLM_MODEL in .env.
+# LLM endpoint: `. scripts/provider_env.sh <kit|saia|blablador> [model]` sets LLM_BASE_URL / LLM_API_KEY / LLM_MODEL.
 #
 #   docker compose up -d tools                       # MCP at http://localhost:8000/mcp
 #   docker compose run --rm opencode run "Why ..."   # opencode, MCP client
@@ -77,7 +77,10 @@ services:
     profiles: [harness]
     build: { context: ., dockerfile: docker/opencode.Dockerfile }
     depends_on: { tools: { condition: service_healthy } }
-    env_file: [{path: .env, required: false}]   # LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+    environment:   # set by `. scripts/provider_env.sh <provider>` before `docker compose`
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     stdin_open: true
     tty: true
@@ -86,9 +89,11 @@ services:
     profiles: [harness]
     build: { context: ., dockerfile: docker/pi.Dockerfile }
     depends_on: { tools: { condition: service_healthy } }
-    env_file: [{path: .env, required: false}]
-    environment:
+    environment:   # LLM_* set by `. scripts/provider_env.sh <provider>` before `docker compose`
       MAT_URL: http://tools:8000/mcp
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     stdin_open: true
     tty: true

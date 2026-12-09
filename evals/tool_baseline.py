@@ -67,6 +67,27 @@ def tep(row):
                                             reference_series=[f"normal/{x}" for x in c], top=4)
         out["signature_top4"] = [f"{r['series'].split('/')[1]}:{r['pattern']}" for r in sig["changed"]]
     detected = t2["flagged"] > 0.05
+    # Name the fault: classify the plant from the detected onset on against the labelled fault log
+    # (4-hour examples cut from each history segment).
+    if (Path(os.environ["MAT_DATA_DIR"]) / "history.csv").exists():
+        try:
+            ex = []
+            for lab, a, b in re.findall(r"(none|IDV\d+) \(.*?\): hours (\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)",
+                                        data.load_meta("history")["description"]):
+                a, b = float(a), float(b)
+                for s0 in np.arange(a, b - 3.9, 4.0):
+                    ex.append({"label": lab, "dataset": "history", "start": float(s0), "end": float(s0 + 3.95)})
+            start = float(t2["onset"]) if detected and t2["onset"] is not None else None
+            # the 20 signals that moved most against the normal run (fewer, informative inputs)
+            pl, nm = data.load_dataset("plant"), data.load_dataset("normal")
+            top20 = list(((pl - nm.mean()) / nm.std()).abs().mean().sort_values(ascending=False).index[:20])
+            r = similarity.classify_window([f"plant/{x}" for x in top20], ex,
+                                           windows=[{"start": start if start is not None else 0.0,
+                                                     "end": float(data.load_dataset("plant").index[-1])}])
+            lab = r["results"][0]["label"] if detected else "none"
+            out["classify_window"] = {"label": lab, "ok": lab == truth, "votes": r["results"][0]["chunk_labels"]}
+        except Exception as e:  # noqa: BLE001
+            out["classify_window"] = f"error {e}"
     keys = set(TEP_KEYS.get(truth, "").split())
     return {"detected_ok": detected == (truth != "none"),
             "onset_err_h": None if not (detected and extra.get("onset_h") is not None and t2["onset"] is not None)

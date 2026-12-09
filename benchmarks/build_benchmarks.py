@@ -123,6 +123,26 @@ def build_tep(out: Path, hours: float = 24.0, fresh: bool = False) -> None:
     normal_df = _tep_frame(normal)
     meta_normal = {"description": "Tennessee Eastman process, normal operation (reference run). "
                                   "Time in hours, one sample every 3 minutes.", "series": meta_series}
+    # Log of past faults (labelled runs) for classify_window. Never the run of the current case:
+    # default cases (test runs d??_te from 0 h) get the training runs d??.dat; fresh cases (training
+    # runs, or the second day of d00_te) get the test runs d??_te from the fault onset at 8 h on
+    # (normal: the first day of d00_te). Each run starts at a multiple of 100 h.
+    hist, segs = [], []
+    for j, f in enumerate(TEP_FAULTS):
+        num = 0 if f == "none" else int(f[3:])
+        if not fresh:
+            a = normal[:480] if num == 0 else np.loadtxt(src / f"d{num:02d}.dat")
+        else:
+            a = np.loadtxt(src / "d00_te.dat")[:480] if num == 0 else np.loadtxt(src / f"d{num:02d}_te.dat")[160:]
+        h = _tep_frame(a)
+        h["time"] = np.round(h["time"] + 100.0 * j, 4)
+        hist.append(h)
+        segs.append(f"{f} ({TEP_FAULTS[f]}): hours {h['time'].iloc[0]:g}-{h['time'].iloc[-1]:g}")
+    hist_df = pd.concat(hist, ignore_index=True)
+    meta_hist = {"description": "Tennessee Eastman process, log of past runs with a known fault (labelled by "
+                                "the operators; fault active over the whole segment). Time in hours, one sample "
+                                "every 3 minutes; the runs are separated by gaps. Segments: " + "; ".join(segs) + ".",
+                 "series": meta_series}
     key = []
     faults = list(TEP_FAULTS)
     random.Random(2).shuffle(faults)
@@ -139,10 +159,12 @@ def build_tep(out: Path, hours: float = 24.0, fresh: bool = False) -> None:
         cid = f"tep_{i:02d}"
         meta = {"description": "Tennessee Eastman process, current run. Time in hours, one sample every "
                                "3 minutes.", "series": meta_series}
-        sha = _write_case(out, cid, {"plant": (df, meta), "normal": (normal_df, meta_normal)})
+        sha = _write_case(out, cid, {"plant": (df, meta), "normal": (normal_df, meta_normal),
+                                     "history": (hist_df, meta_hist)})
         q = ("Operators report that the Tennessee Eastman process (dataset `plant`, the last "
              f"{hours:.0f} hours) may not be running normally; dataset `normal` is a reference run in normal "
-             "operation. Is a fault active, which one, and since when?\n"
+             "operation, dataset `history` a log of past runs with known faults (its description says which "
+             "hours show which fault). Is a fault active, which one, and since when?\n"
              f"Possible answers: {choices}.\n"
              "End with the lines:\nFAULT: <one id from the list>\nONSET: <time in hours> | none")
         key.append({"id": cid, "benchmark": "tep", "question": q, "sha256": sha, "variant": f,

@@ -1,0 +1,51 @@
+{
+  "name": "GWDG SAIA (Chat AI)",
+  "hosted_at": "GWDG, Göttingen",
+  "docs": "https://docs.hpc.gwdg.de/services/ai-services/saia/index.html",
+  "base_url": "https://chat-ai.academiccloud.de/v1",
+  "api_key_env": "SAIA_API_KEY",
+  "default_model": "mistral-large-4-1t-a52b",
+  "models_note": "chat models whose tool calls were checked on 2026-12-08; european = model developed in Europe",
+  "models": [
+    {
+      "id": "mistral-large-4-1t-a52b",
+      "name": "Mistral Large 4 1T A52B",
+      "european": true,
+      "note": "slow (first call 78 s)"
+    },
+    {
+      "id": "qwen3.5-397b-a17b",
+      "name": "Qwen 3.5 397B A17B"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "name": "Qwen 3.8 27B"
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "name": "Qwen 3.6 35B A3B"
+    },
+    {
+      "id": "qwen3-coder-next",
+      "name": "Qwen 3 Coder Next"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "name": "GLM 5.3 Flash"
+    },
+    {
+      "id": "gemma-4-31b-it",
+      "name": "Gemma 4 31B Instruct"
+    },
+    {
+      "id": "glm-5.3",
+      "name": "GLM 5.3",
+      "note": "503 unavailable on 2026-12-08"
+    },
+    {
+      "id": "deepseek-v4.1-flash-1017",
+      "name": "DeepSeek V4.1 Flash",
+      "note": "503 unavailable on 2026-12-08"
+    }
+  ]
+}

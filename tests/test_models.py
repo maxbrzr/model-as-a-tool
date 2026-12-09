@@ -159,3 +159,16 @@ def test_classify_window_scans_pump_wear():
     assert 1.6 < next(s["start"] for s in segs if s["label"] == "saturated") < 2.3
     with pytest.raises(ValueError, match="two labels"):
         classify_window(refs, [{"label": "normal", "start": "0.1", "end": "0.6"}])
+
+
+def test_classify_window_takes_examples_from_another_dataset():
+    from model_as_a_tool.core import classify_window
+
+    cols = ("SC_B", "FT_B", "AT_F2")
+    # labelled log = the pump-wear run; classify the late part of the same run read as the target
+    ex = [{"label": "normal", "dataset": "dosing_pump_wear", "start": "0.1", "end": "0.6"},
+          {"label": "saturated", "dataset": "dosing_pump_wear", "start": "2.2", "end": "2.6"}]
+    out = classify_window([f"dosing_normal/{c}" for c in cols], ex, windows=[{"start": "0.5", "end": "1.5"}])
+    assert out["results"][0]["label"] == "normal"
+    out = classify_window([f"dosing_pump_wear/{c}" for c in cols], ex, windows=[{"start": "3", "end": "4"}])
+    assert out["results"][0]["label"] == "saturated"

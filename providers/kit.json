@@ -1,0 +1,25 @@
+{
+  "name": "KIT KI-Toolbox",
+  "hosted_at": "KIT, Karlsruhe",
+  "docs": "https://ki-toolbox.scc.kit.edu",
+  "base_url": "https://ki-toolbox.scc.kit.edu/api/v1",
+  "api_key_env": "KIT_API_KEY",
+  "limits": "2000 requests per day",
+  "default_model": "kit.mistral-small-4-119b-a8b",
+  "models_note": "chat models whose tool calls were checked on 2026-12-08; european = model developed in Europe",
+  "models": [
+    {
+      "id": "kit.mistral-small-4-119b-a8b",
+      "name": "Mistral Small 4 119B A8B",
+      "european": true
+    },
+    {
+      "id": "kit.deepseek-v4-flash",
+      "name": "DeepSeek V4 Flash"
+    },
+    {
+      "id": "kit.glm-5.3-flash",
+      "name": "GLM 5.3 Flash"
+    }
+  ]
+}

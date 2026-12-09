@@ -4,14 +4,15 @@
 #
 #   scripts/run_all_foundation.sh [tag]        # default tag: today's date; logs in logs/<tag>_<task>
 #
-# Needs .env (LLM_BASE_URL, LLM_API_KEY) and the five worker containers on localhost:8101-8105
+# Needs .env (the provider's API key) and the five worker containers on localhost:8101-8105
 # (docker start mat-chronos2 mat-tirex2 mat-toto2 mat-timesfm25 mat-timestral). Stops if one is missing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TAG=${1:-$(date +%F)}
-MODEL=${MODEL:-openai-api/llm/kit.mistral-small-4-119b-a8b}
 
-set -a; . ./.env; set +a
+# LLM: PROVIDER=kit|saia|blablador [PROVIDER_MODEL=<id>] (providers/*.json); default KIT Mistral Small 4
+. scripts/provider_env.sh "${PROVIDER:-kit}" "${PROVIDER_MODEL:-}"
+MODEL=openai-api/llm/$LLM_MODEL
 export MAT_WORKERS=chronos2=http://localhost:8101,tirex2=http://localhost:8102,toto2=http://localhost:8103,timesfm25=http://localhost:8104,timestral=http://localhost:8105
 export MAT_ALLOW_RESTRICTED=1  # Timestral; its licence for KIT is still open
 
@@ -20,7 +21,7 @@ for port in 8101 8102 8103 8104 8105; do
 done
 
 FRESH=$PWD/benchmarks/build_fresh
-COMMON=(-T harness=inspect --model "$MODEL" --max-samples 3 --display plain)
+COMMON=(-T harness=inspect --model "$MODEL" --max-samples 3 --retry-on-error 2 --display plain)
 run() {  # name, task, extra args...
   local name=$1 task=$2; shift 2
   echo "== $name $(date +%T)"

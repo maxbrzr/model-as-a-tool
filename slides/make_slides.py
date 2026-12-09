@@ -565,28 +565,31 @@ for i, (head, sub) in enumerate([
 
 # ---------------------------------------------------------------- 13 results on all datasets
 s = slide(prs, layout, "Results on all datasets: agent and baselines", """
-Same cases for the agent and the baselines. Tools alone means a fixed script of tool calls without an LLM (previous slide). Simple rule means a one-line method without our tools.
-LLM: Mistral Small 4, hosted at KIT, one attempt per case. Bearings and energy ran with the foundation models available, anomaly timing and fault detection without them.
-Bearings: the agent is as good as the tool alone. Remaining life: also close; the agent reports the tool's estimate.
-Energy: the agent is below the tool alone. Chronos-2 with the calendar gets 20 of 60; the agent gave the model the calendar in only about half of the cases. Both beat the simple rule (same weekday last week, 15).
-Anomaly timing: the agent is only as good as a plain z-score; the fixed script picks the right signal first and gets 13.
-Fault detection on the chemical plant: the tools find that something changed, but no tool names the fault yet.
+One run on 9 December: all seven tasks, Mistral Small 4 hosted at KIT, foundation models available, the same skill for the agent everywhere, one attempt per case. About 25 minutes.
+Tools alone means a fixed script of tool calls without an LLM. Simple rule means a one-line method without our tools.
+Remaining life and bearings: the agent is as good as the tools alone. Remaining life is the only unseen dataset.
+Energy: the agent now passes the calendar in 53 of 60 cases, but gets 16; the misses are mostly holidays and unusual days, which the tools alone also miss.
+Anomaly timing: 12 of 21, close to the fixed script (13).
+Which fault on the chemical plant: the cases now include a log of past faults. The agent always used classify_window and gets 5 of 10; the fixed script 7.
+Dosing root cause: 7 of 27. When nothing is wrong, the agent still blames a component, and it mixes up the flow meter and the pump. That's the next thing to improve.
 Except for remaining life, these cases were used while we improved the tools, so the numbers are optimistic.
 """)
-rows = [["Dataset", "Agent", "Tools alone", "Simple rule"],
-        ["Bearings (CWRU)", ("38/40", {"bg": SAND}), "38/40", "–"],
-        ["Remaining life (C-MAPSS FD003)", ("56/94", {"bg": SAND}), "58/94", "29/94 mean life"],
-        ["Energy tomorrow (steel)", ("16/60", {"bg": SAND}), "20/60 Chronos-2", "15/60 same weekday last week"],
-        ["Anomaly timing (SKAB)", ("10/21", {"bg": SAND}), "13/21", "10/21 z-score"],
-        ["Which fault (Tennessee Eastman)", ("3/10", {"bg": SAND}), "no tool names faults", "–"]]
-table(s, 0.6, 1.5, [3.8, 1.6, 3.0, 3.73], [0.5] + [0.62] * 5, rows, size=16, pad=0.15)
-text(s, 0.6, 5.3, 12.13, 0.4, "Mistral Small 4 (KIT), one attempt per case. Only remaining life is on unseen data; the others were used while improving the tools.",
+rows = [["Task", "Agent", "Tools alone", "Simple rule"],
+        ["Bearings (CWRU)", ("39/40", {"bg": SAND}), "40/40 Chronos-2", "–"],
+        ["Remaining life (C-MAPSS FD003, unseen)", ("58/94", {"bg": SAND}), "58/94", "29/94 mean life"],
+        ["Energy tomorrow (steel)", ("16/60", {"bg": SAND}), "20/60 Chronos-2", "15/60 last week"],
+        ["Anomaly timing (SKAB)", ("12/21", {"bg": SAND}), "13/21", "10/21 z-score"],
+        ["Which fault (Tennessee Eastman)", ("5/10", {"bg": SAND}), "7/10 fault log", "–"],
+        ["Root cause (dosing simulator)", ("7/27", {"bg": SAND}), "–", "–"],
+        ["Forecast questions (simulators)", ("10/18", {"bg": SAND}), "–", "–"]]
+table(s, 0.6, 1.45, [4.6, 1.6, 2.9, 3.03], [0.46] + [0.46] * 7, rows, size=15, pad=0.12)
+text(s, 0.6, 5.2, 12.13, 0.4, "Mistral Small 4 (KIT), one run on 9 Dec 2026, one attempt per case. Only remaining life is on unseen data.",
      size=12, color=GREY)
 for i, (head, sub, bg, c) in enumerate([
-        ("Agent worse than tools alone", "improve skill and tool descriptions", TINT, INK),
-        ("Both low", "improve the tool or its models", TINT, INK),
-        ("No tool can answer", "add a tool", PETROL, WHITE)]):
-    box(s, 0.6 + i * 4.143, 5.8, 3.843, 1.0, [[(head, {**B, "size": 16})], sub], bg=bg, color=c, size=14, after=2, pad=0.15)
+        ("Agent as good as tools alone", "bearings, remaining life, anomaly timing", TINT, INK),
+        ("Agent below tools alone", "which fault, energy: improve skill and descriptions", TINT, INK),
+        ("No baseline yet", "root cause: the agent blames parts when all is fine", PETROL, WHITE)]):
+    box(s, 0.6 + i * 4.143, 5.75, 3.843, 1.05, [[(head, {**B, "size": 16})], sub], bg=bg, color=c, size=14, after=2, pad=0.15)
 
 # ---------------------------------------------------------------- 13b classical vs foundation models
 s = slide(prs, layout, "Classical or foundation models: tools alone", """
@@ -642,13 +645,13 @@ for i, (head, sub, bg, c) in enumerate([
 # ---------------------------------------------------------------- 15 status and next steps
 s = slide(prs, layout, "Status and next steps", """
 A large part of the tool suite is built. 9 of the 12 tasks on the model slide have at least one working tool. We continue to improve the tools with agent runs on the datasets.
-Next we want to run the agent with foundation models on all datasets and our own simulators, and build new held-out cases to measure the next improvements. We also want to try weaker LLMs such as SUPSI's Qwen, because we expect that tools help them most. In parallel we build the planned tools and fixed checks.
+On 9 December the agent ran with foundation models on all seven tasks (previous slides). Next we want to make the dosing root cause better, and build new held-out cases to measure the next improvements. We also want to try weaker LLMs such as SUPSI's Qwen, because we expect that tools help them most. In parallel we build the planned tools and fixed checks.
 Later we want to combine our tools with SUPSI's plant model. It knows which signals belong together, and our tools can check if they still match. We also want to use pilot data.
-About results: the agent reaches the level of the tools alone on two datasets and beats the simple rules on most. Foundation models help for forecasting and bearings, not for finding anomaly intervals.
+About results: the agent reaches the level of the tools alone on three datasets and beats the simple rules on most. Foundation models help for forecasting and bearings, not for finding anomaly intervals.
 """)
 for i, (head, items, bg, c) in enumerate([
-        ("Done", ["Analysis of problems, tasks and models", "19 tools behind an MCP server", "9 of 12 tasks have a working tool", "Datasets and first agent results"], TINT, INK),
-        ("Next", ["Agent with foundation models on all datasets", "Try weaker LLMs, e.g. SUPSI's Qwen", "Build the planned tools", "Add tool cards and fixed rules"], PETROL, WHITE),
+        ("Done", ["Analysis of problems, tasks and models", "19 tools behind an MCP server", "9 of 12 tasks have a working tool", "Agent run on all seven tasks"], TINT, INK),
+        ("Next", ["Root cause: agent blames parts when all is fine", "Try weaker LLMs, e.g. SUPSI's Qwen", "Build the planned tools", "Add tool cards and fixed rules"], PETROL, WHITE),
         ("Later", ["Combine with SUPSI's plant model", "Test on data from a pilot"], SAND, INK)]):
     box(s, 0.6 + i * 4.215, 1.45, 3.7, 3.3, [[(head, {**B, "size": 24})]] + items, bg=bg, color=c, size=16, after=9,
         pad=0.25, anchor=MSO_ANCHOR.TOP)
