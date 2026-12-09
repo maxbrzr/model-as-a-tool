@@ -22,6 +22,9 @@ report uncertainty, and store results with provenance (`result_id`).
   mat call detect_anomalies '{"series": ["line2/SC_B", "line2/FT_B"], "method": "hotelling_t2", "reference_end": "0.9"}'
   ```
 
+  **Use `mat call` for all data access; don't read the data files with `cat`,
+  `head` or your own Python.** Bash is only for what no tool covers.
+
   **Look up the arguments before the first call; don't guess them.**
   `mat remote-tools` lists every tool with its arguments,
   `mat remote-tools compare_windows` explains one tool. Unknown arguments are

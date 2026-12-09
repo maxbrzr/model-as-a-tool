@@ -229,6 +229,15 @@ script now passes `--retry-on-error 2`.
 36k tokens per engine; mean fleet life 5/20, error 54; tool alone 14/20, error 17; agent + tool 15/20, error 17,
 1.6 calls and 27k tokens. Without the tool the LLM is no better than the mean life.
 
+**pi instead of Inspect's agent (2026-12-09, stopped).** `HARNESS=pi scripts/run_all_foundation.sh`, same LLM.
+FD003: 36/94, mean error 37 cycles; in 29 of 94 engines pi read the CSV files with its own shell and never
+called a tool. With a rule in `harness/AGENTS.md` and the skill ("reach the data only through the tools"):
+0 skipped, 43/94, error 26, about 12.5 calls per engine (Inspect's agent: 58/94, error 22, 1.6 calls). pi still
+called `estimate_rul` in only 70 of 94 engines; in the rest it guessed tool names (`rul`, `predict_rul`), because it
+has to look the tools up with `mat remote-tools` while Inspect's agent gets them as function definitions. Without
+the rule CWRU was 26/40 and steel 15/60. Logs in `logs/2026-12-09-pi_*` and `logs/2026-12-09-pi-rule_fd003`.
+We stay with Inspect's agent for the results: the focus is the tools, and it runs every baseline the same way.
+
 Dosing is the weak spot: in 6 of 7 runs without a fault the agent still names a component, and it mixes up
 `ft_b` and `pump_b`. Steel misses are mostly holidays and unusual days, which the tools alone miss too.
 

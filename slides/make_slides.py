@@ -265,7 +265,7 @@ def chart_title(chart, title):
 
 
 B = {"bold": True}
-SETUP = "LLM: Mistral Small 4 (KIT). Harness: Inspect AI ReAct agent with our MCP tools."  # on every slide with agent results
+SETUP = "LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP tools."  # on every slide with agent results
 prs, layout = set_up()
 
 # ---------------------------------------------------------------- 1 title
@@ -333,7 +333,7 @@ ch = s.shapes.add_chart(
     Inches(0.5),
     Inches(1.3),
     Inches(6.5),
-    Inches(3.75),
+    Inches(3.45),
     cd,
 ).chart
 chart_title(ch, "Dosing line with a faulty syrup flow meter")
@@ -367,65 +367,22 @@ ch.value_axis.minimum_scale, ch.value_axis.maximum_scale, ch.value_axis.major_un
     ch.category_axis.tick_labels.number_format,
     ch.category_axis.tick_labels.number_format_is_linked,
 ) = "0", False
-text(
-    s,
-    0.6,
-    5.08,
-    6.4,
-    0.3,
-    "Our own simulation, modelled on SUPSI's dosing line. 5-minute averages.",
-    size=12,
-    color=GREY,
-)
-text(
-    s,
-    7.4,
-    1.35,
-    5.33,
-    0.4,
-    [[("Why is the drink too weak?", B)]],
-    size=20,
-    color=PETROL,
-)
-for i, (step, bg) in enumerate(
-    [
-        ("Syrup flow meter reads too high (the fault)", SAND),
-        ("Controller slows the pump down", TINT),
-        ("Meter shows the normal value again", TINT),
-        ("Too little syrup, so the sugar is too low", TINT),
-    ]
-):
-    box(
-        s,
-        7.4,
-        1.95 + i * 0.82,
-        5.33,
-        0.6,
-        [[(f"{i + 1}  ", {**B, "color": AMBER}), (step, {"bold": i == 0})]],
-        bg=bg,
-        size=16,
-    )
+text(s, 0.6, 4.78, 6.4, 0.3, "Our own simulation, modelled on SUPSI's dosing line. 5-minute averages.", size=12, color=GREY)
+text(s, 7.4, 1.35, 5.33, 0.4, [[("Why is the drink too weak?", B)]], size=20, color=PETROL)
+for i, (step, bg) in enumerate([("Syrup flow meter reads too high (the fault)", SAND), ("Controller slows the pump down", TINT),
+                                ("Meter shows the normal value again", TINT), ("Too little syrup, so the sugar is too low", TINT)]):
+    box(s, 7.4, 1.85 + i * 0.76, 5.33, 0.56, [[(f"{i + 1}  ", {**B, "color": AMBER}), (step, {"bold": i == 0})]], bg=bg, size=16)
     if i < 3:
-        arrow(s, 9.97, 2.57 + i * 0.82, 0.2, 0.18, shape=MSO_SHAPE.DOWN_ARROW)
-box(
-    s,
-    0.6,
-    5.55,
-    12.13,
-    0.9,
-    [
-        [
-            ("Open point at SUPSI: ", {**B, "size": 18}),
-            (
-                "time-series models as tools for the agent. This is what we work on.",
-                {"size": 18},
-            ),
-        ]
-    ],
-    bg=PETROL,
-    color=WHITE,
-    pad=0.3,
-)
+        arrow(s, 9.97, 2.43 + i * 0.76, 0.2, 0.16, shape=MSO_SHAPE.DOWN_ARROW)
+text(s, 0.6, 5.25, 8.9, 0.4, [[("Time-series tasks to find the cause", B)]], size=20, color=PETROL)
+for i, (head, sub) in enumerate([("Sensor check", "No sensor errors found, sugar is really too low"),
+                                 ("Change detection", "Pump and sugar drop after 1:00, meter does not"),
+                                 ("Relation check", "Meter no longer fits the pump speed")]):
+    last = i == 2
+    box(s, 0.6 + i * 3.1, 5.75, 2.8, 1.15, [[(head, {**B, "size": 16, "color": AMBER if last else PETROL})], sub],
+        bg=SAND if last else TINT, size=14, after=2)
+box(s, 9.9, 5.75, 2.83, 1.15, [[("Open point at SUPSI", {**B, "size": 16})], "Time-series models as tools for the agent"],
+    bg=PETROL, color=WHITE, size=14, after=2)
 
 # ---------------------------------------------------------------- 3 motivation
 s = slide(
@@ -978,7 +935,7 @@ The agent could also write its own Python code. But then the method, the paramet
 With predefined tools the LLM understands the question, chooses a tool and explains the answer. The calculation is done by tested models.
 Efficiency, measured on remaining life (C-MAPSS FD003, Mistral Small 4, the same 20 engines): with our tool the agent needs 1.6 calls and about 27 000 tokens per engine. Writing its own Python it needs 5.1 calls and 36 000 tokens, and it is much less accurate (5 instead of 15 of 20 correct). The token difference is moderate here because the Python agent often stops after a quick estimate; the main gain is accuracy per call.
 The agent becomes an orchestrator: it picks the tool and the data, and the tool does the heavy lifting. It does not have to implement the method, so a smaller and faster LLM may be enough. We still have to test this with weaker LLMs (later).
-All agent numbers: LLM: Mistral Small 4 (KIT). Harness: Inspect AI ReAct agent with our MCP tools.
+All agent numbers: LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP tools.
 """,
 )
 rows = [
@@ -1242,13 +1199,9 @@ s = slide(
     "Agent Harness and LLM for Experiments",
     """
 Two choices sit around our tools: the agent harness (the loop that sends the question to the LLM, runs the tool calls and feeds back the results) and the LLM. Both are exchangeable: the tools are an MCP server, and the LLM is any OpenAI-compatible endpoint.
-Harness: we use pi, an open-source coding agent (MIT licence). Why pi:
-1. Leaderboard: when we chose it, pi had the best trade-off between accuracy and cost on the Hugging Face Harness Leaderboard. That leaderboard compares coding-agent harnesses with the same open models on Terminal-Bench 2.1 and DeepSWE v1.1. In the current version (v0.1.16, 9 December 2026) pi is 7th with 51.1 % at $0.37 per task; the top (OpenCode, tied first) has 52.9 % at $0.36. So pi is no longer the best trade-off, but within 2 points of the top at the same cost.
-2. Small: pi has only four basic tools (read, bash, edit, write) and a short system prompt, so the LLM's attention goes to our tools. It reads our skill (which tool for which question) and calls the tools through a small command-line client.
-3. Isolated: each case runs in its own Docker container, with read-only data.
-4. Any OpenAI-compatible LLM.
-The leaderboard also shows that the harness matters less than the model: swapping the harness flips 27.6 % of tasks, swapping the model 32.6 %, and re-running the same harness already 24.4 %. So we expect a similar result with OpenCode, which we have also connected. Caveat: the leaderboard measures coding tasks, not time-series analysis.
-The baseline "LLM + Python" (no tools) runs in Inspect AI's simple agent loop with a Python sandbox, because pi would bring its own bash tool.
+Harness: we focus on the tools, not on the harness. So for the tests we use the simplest one: the agent loop of Inspect AI, our evaluation framework. It sends the question to the LLM, runs the tool calls it asks for and feeds back the results, until the LLM answers. The same loop runs every baseline, including "LLM + Python", so only the tools differ. SUPSI also ran their agent loop in Inspect AI.
+Exchangeable: pi and OpenCode are connected too. For a real harness, the Hugging Face Harness Leaderboard is a good guide: it compares coding-agent harnesses with the same open models on Terminal-Bench 2.1 and DeepSWE v1.1. In version v0.1.16 (9 December 2026) OpenCode is tied first with 52.9 % and on the accuracy-cost frontier; pi, our first choice, is 7th with 51.1 % at the same cost. The leaderboard also shows that the harness matters less than the model: swapping the harness flips 27.6 % of tasks, swapping the model 32.6 %, and re-running the same harness already 24.4 %. Caveat: it measures coding tasks, not time-series analysis.
+If asked about pi: we tried it on 9 December. pi has its own shell, and on remaining life it first read the raw files instead of calling our tools in 29 of 94 cases (36/94 correct, error 37). With an instruction to use only the tools: 0 skipped, 43/94, error 26. It still guessed tool names in some cases, because it has to look the tools up, while Inspect's loop gets them directly. Inspect's loop: 58/94, error 22.
 LLM: Mistral Small 4 from Mistral AI in Paris, released in March 2026 under Apache 2.0, so it fits a European project. 119 billion parameters, but a mixture of experts with only about 6.5 billion active per token, so it is fast. 256k context and native function calling, which Mistral advertises for agentic use. It is hosted at KIT, so the data stays at KIT. In our runs it called the right tool reliably: estimate_rul for all 94 engines, classify_window in all 10 TEP cases.
 Other LLMs are one setting away: GWDG SAIA and Helmholtz Blablador are set up too, e.g. Mistral Large 4. Next we want to test weaker LLMs, because the agent mainly orchestrates.
 """,
@@ -1256,20 +1209,20 @@ Other LLMs are one setting away: GWDG SAIA and Helmholtz Blablador are set up to
 for i, (head, lines, bg, c) in enumerate(
     [
         (
-            "Agent Harness: pi",
+            "Agent Harness: Inspect AI loop",
             [
                 [
-                    ("Leaderboard: ", B),
-                    (
-                        "good accuracy for its cost",
-                        {},
-                    ),
+                    ("Focus on tools: ", B),
+                    ("a plain loop, the LLM calls tools until it answers", {}),
                 ],
                 [
-                    ("Small: ", B),
-                    ("4 basic tools, reads our skill, open source (MIT)", {}),
+                    ("Fair: ", B),
+                    ("the same loop for every baseline, as at SUPSI", {}),
                 ],
-                [("Isolated: ", B), ("one Docker container per case", {})],
+                [
+                    ("Leaderboard: ", B),
+                    ("pi and OpenCode connected too; OpenCode tied 1st", {}),
+                ],
                 [("Harness matters less than the LLM", {"italic": True})],
             ],
             TINT,
@@ -1331,7 +1284,7 @@ text(
     12.13,
     0.5,
     "Harness Leaderboard v0.1.16, Hugging Face (harness-hub), 9 Dec 2026: coding tasks (Terminal-Bench 2.1, DeepSWE v1.1), "
-    "open models; pi 51.1 %, top 52.9 %. Mistral Small 4: mistral.ai/news/mistral-small-4 and the model card.",
+    "open models; OpenCode 52.9 %, pi 51.1 %. Mistral Small 4: mistral.ai/news/mistral-small-4 and the model card.",
     size=12,
     color=GREY,
 )
@@ -1349,7 +1302,7 @@ The charts compare all four setups on the same 20 engines (the LLM writing Pytho
 No tools: the mean life of the six known engines is 54 cycles off on average; the LLM writing its own Python 58 (5 of 20 correct, 5.1 calls). Tool alone: 17 cycles. Agent + tool: 17 cycles; the agent reports the tool's estimate.
 On all 94 engines: agent + tool 58 correct, mean error 22; tool alone 58, error 21; mean life 29, error 46; a hand-written pandas method 41, error 37.
 Interpretation: the tool is needed and sets the accuracy. The agent reported the tool's estimate in all 94 cases (92 exactly, 2 rounded). The agent's part is to orchestrate: find the right tool and data. Mistral Small 4 did this for all 94 engines with about 1.6 calls. Without the tool, the same LLM writing Python is no better than the mean life. So the agent has to be good enough to pick the tool, but the heavy lifting is in the tool: the LLM does not have to implement the method, so a smaller and faster LLM may be enough. We want to test this with weaker LLMs.
-LLM: Mistral Small 4 (KIT). Harness: Inspect AI ReAct agent with our MCP tools. One attempt per engine.
+LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP tools. One attempt per engine.
 """,
 )
 cats = ["No tools: mean life", "No tools: LLM + Python", "Tool alone", "Agent + tool"]
@@ -1461,7 +1414,7 @@ Which fault on the chemical plant: the cases now include a log of past faults. T
 Dosing root cause: 7 of 27. When nothing is wrong, the agent still blames a component, and it mixes up the flow meter and the pump. That's the next thing to improve.
 Except for remaining life, these cases were used while we improved the tools, so the numbers are optimistic.
 How to read the baselines: tool alone is not a fair competitor. We wrote the script knowing the task and which tool fits, so it is a reference. Tool alone against no tools shows how good the tools are. Agent against tool alone shows how well the agent picks the tools and arguments by itself.
-LLM: Mistral Small 4 (KIT). Harness: Inspect AI ReAct agent with our MCP tools.
+LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP tools.
 """,
 )
 rows = [

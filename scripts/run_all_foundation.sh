@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One consistent agent run on all seven tasks: same LLM, foundation models on.
-# HARNESS=pi (default: pi in Docker, one container per case) or HARNESS=inspect (Inspect's react agent).
+# HARNESS=inspect (default: Inspect's react agent) or HARNESS=pi (pi in Docker, one container per case).
 # About 1,500 KIT requests (daily quota 2,000), 1-2 hours.
 #
 #   scripts/run_all_foundation.sh [tag]        # default tag: today's date; logs in logs/<tag>_<task>
@@ -21,7 +21,7 @@ for port in 8101 8102 8103 8104 8105; do
   curl -sf -m 5 "http://localhost:$port/info" >/dev/null || { echo "worker on port $port is not running: stop" >&2; exit 1; }
 done
 
-HARNESS=${HARNESS:-pi}
+HARNESS=${HARNESS:-inspect}
 if [ "$HARNESS" = pi ]; then  # pi containers reach the workers over the docker network
   export MAT_EVAL_NETWORK=mat-eval
   export MAT_EVAL_WORKERS=chronos2=http://mat-chronos2:8100,tirex2=http://mat-tirex2:8100,toto2=http://mat-toto2:8100,timesfm25=http://mat-timesfm25:8100,timestral=http://mat-timestral:8100

@@ -33,7 +33,8 @@ unless it says so.
 
 - [x] Build the Python-only agent (baseline), for the public benchmarks; dosing and forecasting still to do
 - [ ] Build the foundation-only agent; rename `models=foundation` to `both`
-- [ ] Block raw-data access and Python for the tool agents in pi
+- [x] Block raw-data access for the tool agents in pi (rule in AGENTS.md and the skill: 0 of 94 skipped the tools)
+- [ ] pi: put the tool list in AGENTS.md, so it stops guessing tool names (FD003 43/94 vs 58/94 with Inspect)
 - [ ] Same kind of skill for all tool agents, limited to their tools; run with and without it
 - [ ] Measure the share of suitable tool choices
 - [ ] Stop the eval if a model worker is missing, then rerun steel and C-MAPSS
