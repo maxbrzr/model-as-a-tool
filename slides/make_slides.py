@@ -170,7 +170,7 @@ def slide(prs, layout, title, notes):
         t.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
         t.text_frame.paragraphs[0].runs[0].font.size = Pt(28)
     for ph in list(s.placeholders):
-        if ph.placeholder_format.type == PP_PLACEHOLDER.BODY:
+        if ph.placeholder_format.type in (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT):  # empty boxes
             ph._element.getparent().remove(ph._element)
     for (
         ph
@@ -633,7 +633,7 @@ s = slide(
 Explain two or three rows, for example relation check, classification and remaining life.
 Some tasks are easy to mix up. Example dosing line with the flow meter that reads too high: the sensor check finds nothing because the meter looks fine. Anomaly detection finds that something is different. Change detection finds that it started shortly after 1:00. The relation check finds that the meter no longer fits the pump speed, and this points to the cause.
 The third column is new: each task needs specific data besides the signal itself. Anomaly detection needs data from normal operation. Classification needs labelled examples. Remaining life needs histories of similar machines that failed.
-This links to WP3's Manufacturing Memory Fabric, the graph that describes the shop floor. In the future the agent should ask it for the data a task needs: which machines are similar, where the normal runs and the labelled incidents are. This could be a query interface or another agent that the time-series agent talks to (agent-to-agent protocol).
+This links to WP3's Manufacturing Memory Fabric, the knowledge graph that describes the shop floor. In the future the agent should ask it for the data a task needs: which machines are similar, where the normal runs and the labelled incidents are. This could be a query interface or another agent that the time-series agent talks to (agent-to-agent protocol).
 The answers are examples of what the agent should be able to say. The ones with * are invented, the others are based on our test cases.
 """,
 )
@@ -717,7 +717,7 @@ text(
     [
         [
             ("Data needed: ", B),
-            ("from WP3's Manufacturing Memory Fabric.", {}),
+            ("from WP3's Manufacturing Memory Fabric, a knowledge graph of the shop floor.", {}),
         ]
     ],
     size=15,
@@ -744,7 +744,7 @@ The operator asks a question. The agent in the middle picks tools; each box arou
 Example with the flow meter: the agent first used check_quality. Then compare_windows showed that the pump slowed down and the meter did not change. Then relation_check showed that the two no longer fit. This is from one of our runs.
 There are 12 tools for the tasks and 7 helper tools (look at data, load data, list models), so 19 in total. Three more are planned: fill_gaps, estimate_quality (soft sensor) and suggest_next_setpoint (optimisation).
 All tools are offered through an MCP server, a standard way to give tools to an agent. SUPSI also use MCP.
-Data: each task needs data besides the current signal (backup slide): normal operation for anomaly detection, labelled examples for classification, failed machines for remaining life. Today we simplify: the agent gets this data as named datasets and finds it with list_datasets. The vision is that the agent asks WP3's Manufacturing Memory Fabric where the current series is and where the data for the task is, because the Memory Fabric describes the shop floor. It is not available yet.
+Data: each task needs data besides the current signal (backup slide): normal operation for anomaly detection, labelled examples for classification, failed machines for remaining life. Today we simplify: the agent gets this data as named datasets and finds it with list_datasets. The vision is that the agent asks WP3's Manufacturing Memory Fabric where the current series is and where the data for the task is, because the Memory Fabric is a knowledge graph of the shop floor. It is not available yet.
 """,
 )
 TASKS = [
@@ -870,7 +870,7 @@ box(
     [
         [
             ("Vision: ", {**B, "color": AMBER}),
-            ("the agent asks WP3's Memory Fabric where this data is. ", {}),
+            ("the agent asks WP3's Memory Fabric, a knowledge graph, where this data is. ", {}),
             ("Planned tools: ", {**B, "color": AMBER}),
             ("gap filling, soft sensor, optimisation", {}),
         ]
@@ -1016,6 +1016,7 @@ We need both types. Foundation models fit well for forecasting, and newer ones c
 Most tasks have candidates of both types, so we can compare them for each task.
 Forecasting with a plan means that something about the future is already known, for example shifts or a maintenance stop.
 The planned models still have to be checked (papers, licences). The full list is in STORY.md, section 3 and appendix C.
+Transition: we now have tools and models for most tasks. Do they help an agent? That is what we test next.
 """,
 )
 
@@ -1103,7 +1104,7 @@ s = slide(
 The agent could also write its own Python code. But then the method, the parameters and the checks can be different each time, and nobody has tested the code.
 With predefined tools the LLM understands the question, chooses a tool and explains the answer. The calculation is done by tested models.
 Efficiency, measured on remaining life (C-MAPSS FD003, Mistral Small 4, the same 20 engines): with our tool the agent needs 1.6 calls and about 27 000 tokens per engine. Writing its own Python it needs 5.1 calls and 36 000 tokens, and it is much less accurate (5 instead of 15 of 20 correct). The token difference is moderate here because the Python agent often stops after a quick estimate; the main gain is accuracy per call.
-The agent becomes an orchestrator: it picks the tool and the data, and the tool does the heavy lifting. It does not have to implement the method, so a smaller and faster LLM may be enough. We still have to test this with weaker LLMs (later).
+The agent becomes an orchestrator: it picks the tool, the data and the model or method where the tool offers one, and the tool does the heavy lifting. In the 9 December run it named a model itself in most forecast calls (mostly Chronos-2) and sometimes compared models with backtest_compare first; whether its choices are the best ones is not tested yet. It does not have to implement the method, so a smaller and faster LLM may be enough. We still have to test this with weaker LLMs (later).
 All agent numbers: LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP tools.
 """,
 )
@@ -1119,12 +1120,12 @@ rows = [
     [
         [[("Efficiency", B)]],
         "more calls and tokens",
-        ("fewer calls and tokens", {"bg": SAND}),
+        "fewer calls and tokens",
     ],
     [
         [[("The LLM has to", B)]],
         "implement the method",
-        ("orchestrate: pick tool and data", {"bg": SAND}),
+        "orchestrate: pick tool, data and model",
     ],
 ]
 table(s, 0.6, 1.4, [3.2, 4.2, 4.73], [0.5] + [0.5] * 5, rows, size=16, pad=0.12)
@@ -1155,7 +1156,7 @@ box(
 s = slide(
     prs,
     layout,
-    "What we compare",
+    "Do the tools help an agent? What we compare",
     """
 Three setups on the same cases. The correct answer is known and hidden from the agent; we compare afterwards, like SUPSI.
 No tools: either a simple rule without our tools and without an LLM (e.g. the mean life of the known engines), or the LLM writes its own Python in a sandbox. This shows what you get without our tools.
@@ -1267,6 +1268,7 @@ Dosing line: our simulation, modelled on SUPSI's. Tennessee Eastman: simulated c
 Limits: most of the data is simulated or from a lab, and the public datasets are cleaner than data from a real plant. The LLM may also know the public datasets from its training.
 There is no test data yet for filling gaps, soft sensor and optimisation. These tools are also still planned. Similarity search has a tool but no own test case.
 In the future we want to use data from a pilot. Question to the pilot partners: which problems do you have, and can you share data where the cause is known?
+Next: we start with remaining life, the only dataset nobody tuned the tools on, then all datasets at once.
 """,
 )
 rows = [["Problem", "Dataset", "Source", "Tasks tested"]]
@@ -1446,13 +1448,14 @@ s = slide(
     layout,
     "Result: remaining life of jet engines (unseen data)",
     """
+This is where the claim on the advantages slide comes from: the agent orchestrates, the tool does the heavy lifting.
 Question: an engine has run a number of cycles, and there is data from six engines of the same type that ran until failure. How many cycles are left?
 Data: NASA C-MAPSS FD003, all 94 test engines with at least 60 cycles. Nobody looked at this dataset while building the tools, so this is a fair test.
 Example: an engine has run 169 cycles. The agent lists the data, calls estimate_rul once and answers 32 cycles. The true value is 31.
 The charts compare all four setups on the same 20 engines (the LLM writing Python was only run on 20, to save requests). Left the mean error in cycles, right the share of engines with at most 20 cycles error. The error is the more informative number: "correct" counts an answer 21 cycles off as wrong, just like one 100 cycles off.
 No tools: the mean life of the six known engines is 54 cycles off on average; the LLM writing its own Python 58 (5 of 20 correct, 5.1 calls). Tool alone: 17 cycles. Agent + tool: 17 cycles; the agent reports the tool's estimate.
 On all 94 engines: agent + tool 58 correct, mean error 22; tool alone 58, error 21; mean life 29, error 46; a hand-written pandas method 41, error 37.
-Interpretation: the tool is needed and sets the accuracy. The agent reported the tool's estimate in all 94 cases (92 exactly, 2 rounded). The agent's part is to orchestrate: find the right tool and data. Mistral Small 4 did this for all 94 engines with about 1.6 calls. Without the tool, the same LLM writing Python is no better than the mean life. So the agent has to be good enough to pick the tool, but the heavy lifting is in the tool: the LLM does not have to implement the method, so a smaller and faster LLM may be enough. We want to test this with weaker LLMs.
+Interpretation: the tool is needed and sets the accuracy. The agent reported the tool's estimate in all 94 cases (92 exactly, 2 rounded). The agent's part is to orchestrate: find the right tool, data and model. For remaining life estimate_rul has no model choice, so here it is tool and data. Mistral Small 4 did this for all 94 engines with about 1.6 calls. Without the tool, the same LLM writing Python is no better than the mean life. So the agent has to be good enough to pick the tool, but the heavy lifting is in the tool: the LLM does not have to implement the method, so a smaller and faster LLM may be enough. We want to test this with weaker LLMs.
 LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP tools. One attempt per engine.
 """,
 )
@@ -1529,7 +1532,7 @@ for i, (head, sub, bg, c) in enumerate(
         ),
         (
             "The agent orchestrates",
-            "it picks tool and data, the tool does the heavy lifting",
+            "it picks tool, data and model, the tool does the heavy lifting",
             PETROL,
             WHITE,
         ),
@@ -1556,54 +1559,67 @@ s = slide(
     "Results on all datasets: agent and baselines",
     """
 One run on 9 December: all seven tasks, Mistral Small 4 hosted at KIT, foundation models available, the same skill for the agent everywhere, one attempt per case. About 25 minutes.
-No tools: a simple rule without our tools (and for remaining life the LLM with its own Python). Tool alone: a fixed script of tool calls without an LLM. Agent + tools: the LLM picks the tools.
+Simple rule: a rule without our tools and without an LLM, e.g. the mean life of the known engines or the same day last week. For remaining life the cell also has the LLM writing its own Python: only run on 20 engines (previous slide), so 5/20.
+How to read the cells: correct cases out of all cases. Correct means: bearings the right state of 4; remaining life at most 20 cycles off (error = mean distance in cycles); energy within 10 % of the true daily kWh; anomaly timing: the answered interval overlaps the true one by at least half (intersection over union ≥ 0.5); Tennessee Eastman the right fault id from the list, or none (the onset is not scored); dosing the right component, or none; forecast questions within 10 % of the kWh, or for the early warning yes/no right and the time within 15 minutes. Tool alone: a fixed script of tool calls without an LLM. Agent + tools: the LLM picks the tools.
 Remaining life and bearings: the agent is as good as the tools alone. Remaining life is the only unseen dataset.
 Energy: the agent now passes the calendar in 53 of 60 cases, but gets 16; the misses are mostly holidays and unusual days, which the tools alone also miss.
 Anomaly timing: 12 of 21, close to the fixed script (13).
 Which fault on the chemical plant: the cases now include a log of past faults. The agent always used classify_window and gets 5 of 10; the fixed script 7.
 Dosing root cause: 7 of 27. When nothing is wrong, the agent still blames a component, and it mixes up the flow meter and the pump. That's the next thing to improve.
 Except for remaining life, these cases were used while we improved the tools, so the numbers are optimistic.
-How to read the baselines: tool alone is not a fair competitor. We wrote the script knowing the task and which tool fits, so it is a reference. Tool alone against no tools shows how good the tools are. Agent against tool alone shows how well the agent picks the tools and arguments by itself.
+How to read the baselines: tool alone is not a fair competitor. We wrote the script knowing the task and which tool fits, so it is a reference. Tool alone against the simple rule shows how good the tools are. Agent against tool alone shows how well the agent picks the tools and arguments by itself.
 LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP tools.
 """,
 )
 rows = [
-    ["Task", "No tools", "Tool alone", "Agent + tools"],
-    ["Bearings (CWRU)", "–", "40/40 Chronos-2", ("39/40", {"bg": SAND})],
+    ["Task", "Correct if", "Simple rule", "Tool alone", "Agent + tools"],
+    ["Bearings (CWRU)", "right state (of 4)", "–", "40/40 Chronos-2", ("39/40", {"bg": SAND})],
     [
         "Remaining life (C-MAPSS FD003, unseen)",
-        "29/94 mean life",
+        "within ±20 cycles",
+        ["29/94 mean life", "5/20 LLM + Python"],
         "58/94, error 21",
         ("58/94, error 22", {"bg": SAND}),
     ],
     [
         "Energy tomorrow (steel)",
+        "within ±10 % kWh",
         "15/60 last week",
         "20/60 Chronos-2",
         ("16/60", {"bg": SAND}),
     ],
-    ["Anomaly timing (SKAB)", "10/21 z-score", "13/21", ("12/21", {"bg": SAND})],
-    ["Which fault (Tennessee Eastman)", "–", "7/10 fault log", ("5/10", {"bg": SAND})],
-    ["Root cause (dosing simulator)", "–", "–", ("7/27", {"bg": SAND})],
-    ["Forecast questions (simulators)", "–", "–", ("10/18", {"bg": SAND})],
+    ["Anomaly timing (SKAB)", "overlap ≥ 50 %", "10/21 z-score", "13/21", ("12/21", {"bg": SAND})],
+    ["Which fault (Tennessee Eastman)", "right fault or none", "–", "7/10 fault log", ("5/10", {"bg": SAND})],
+    ["Root cause (dosing simulator)", "right component", "–", "–", ("7/27", {"bg": SAND})],
+    ["Forecast questions (simulators)", "±10 % kWh or ±15 min", "–", "–", ("10/18", {"bg": SAND})],
 ]
 table(
-    s, 0.6, 1.45, [4.3, 2.75, 2.55, 2.53], [0.46] + [0.46] * 7, rows, size=15, pad=0.12
+    s,
+    0.6,
+    1.45,
+    [3.55, 2.43, 2.45, 1.85, 1.85],
+    [0.46, 0.42, 0.7] + [0.42] * 5,
+    rows,
+    size=14,
+    pad=0.12,
 )
 text(
     s,
     0.6,
-    5.2,
+    5.17,
     12.13,
-    0.4,
-    "" + SETUP,
+    0.5,
+    [
+        "Cells: correct cases / all cases. Error: mean distance from the true value, in cycles.",
+        SETUP + "  Classical or foundation models per task: backup slide.",
+    ],
     size=12,
     color=GREY,
 )
 for i, (head, sub, bg, c) in enumerate(
     [
         (
-            "Tool alone vs no tools",
+            "Tool alone vs simple rule",
             "how good the tools are, e.g. remaining life: error 46 → 21 cycles",
             TINT,
             INK,
@@ -1728,10 +1744,10 @@ s = slide(
     """
 A large part of the tool suite is built. 9 of the 12 tasks on the model slide have at least one working tool. We improve the tools with agent runs: run, find where the agent fails (wrong tool, wrong arguments, weak tool result), fix the descriptions, interface or models, run again. To avoid overfitting to our own tests we use many datasets, held-out cases and held-out datasets (FD003); pilot data would be the best test.
 On 9 December the agent ran with foundation models on all seven tasks (previous slides).
-Next: connect the agent to WP3's Manufacturing Memory Fabric, so that it knows where to fetch the current series and the data each task needs (normal operation for anomaly detection, labelled examples for classification, failed machines for remaining life). Today we hand this data over as named datasets. Then test on real pilot data, build the planned tools (gap filling, soft sensor, optimisation), and build better benchmarks: new held-out cases, so that we don't overfit the tools to our own tests. The dosing root cause also needs work: the agent blames a component when nothing is wrong.
+Next: connect the agent to WP3's Manufacturing Memory Fabric, a knowledge graph of the shop floor, so that it knows where to fetch the current series and the data each task needs (normal operation for anomaly detection, labelled examples for classification, failed machines for remaining life). Today we hand this data over as named datasets. Then test on real pilot data, build the planned tools (gap filling, soft sensor, optimisation), and build better benchmarks: new held-out cases, so that we don't overfit the tools to our own tests. Back to SUPSI's dosing case from the start: our agent finds the root cause in 7 of 27 cases so far. It blames a component when nothing is wrong and mixes up the flow meter and the pump. This is the next thing to improve.
 Later: smaller LLMs as the agent, because it mainly orchestrates; tool cards and fixed rules.
 Model choice today: each tool call uses one model, named by the agent or picked by a fixed preference ('auto'); the agent can compare models with backtest_compare first. An idea for later: run several models inside one tool and combine them, e.g. the median of several forecasts or a vote of several classifiers, and use their disagreement as uncertainty.
-About results: the agent reaches the level of the tools alone on three datasets and beats the simple rules on most. Foundation models help for forecasting and bearings, not for finding anomaly intervals.
+About results: the agent reaches the level of the tools alone on three datasets and beats the simple rules on most. Foundation models help for forecasting and bearings, not for finding anomaly intervals (backup slide, classical or foundation).
 """,
 )
 for i, (head, items, bg, c) in enumerate(
@@ -1754,6 +1770,7 @@ for i, (head, items, bg, c) in enumerate(
                 "Better benchmarks: new held-out cases",
                 "Several models per tool, combined (ensemble)",
                 "Test on real pilot data",
+                "SUPSI's dosing case: root cause in 7 of 27 so far",
             ],
             PETROL,
             WHITE,
@@ -1775,17 +1792,17 @@ for i, (head, items, bg, c) in enumerate(
         0.6 + i * 4.215,
         1.45,
         3.7,
-        3.3,
+        3.55,
         [[(head, {**B, "size": 24})]] + items,
         bg=bg,
         color=c,
         size=16,
-        after=9,
+        after=6,
         pad=0.25,
         anchor=MSO_ANCHOR.TOP,
     )
     if i < 2:
-        arrow(s, 4.36 + i * 4.215, 2.95)
+        arrow(s, 4.36 + i * 4.215, 3.07)  # middle of the taller boxes
 text(
     s,
     0.6,
@@ -1799,7 +1816,7 @@ text(
 for x, head, sub in [
     (
         0.6,
-        "WP3 Memory Fabric",
+        "WP3 Memory Fabric: knowledge graph",
         "knows where the series, normal runs and labelled cases are",
     ),
     (6.83, "Our agent with tools", "fetches that data and analyses it"),
@@ -1854,7 +1871,7 @@ for title in BACKUP:  # move to the end, after the divider, in this order
 # talk order: why predefined tools comes right after the problems and their tasks
 MOVE_AFTER = [
     ("Advantages of predefined tools", "Problems in manufacturing and their tasks"),
-    ("Agent Harness and LLM for Experiments", "What we compare"),
+    ("Agent Harness and LLM for Experiments", "Do the tools help an agent? What we compare"),
 ]
 for title, after in MOVE_AFTER:
     sid = by_title[title]
