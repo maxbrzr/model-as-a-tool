@@ -1,7 +1,9 @@
 # Model worker: one time-series foundation model per image, CPU torch by default.
 #   docker build -f docker/worker.Dockerfile --build-arg WORKER_MODEL=tirex2 -t model-as-a-tool/worker-tirex2 .
+# moment needs --build-arg PYTHON_VERSION=3.11 (momentfm pins numpy 1.25).
 # Each model library pins its own torch/numpy, so they never share an environment.
-FROM python:3.12-slim
+ARG PYTHON_VERSION=3.12
+FROM python:${PYTHON_VERSION}-slim
 
 ARG WORKER_MODEL=chronos2
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
@@ -21,6 +23,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
       toto2)     PKGS="toto-2==2.0.0" ;; \
       timesfm25) PKGS="timesfm[torch]==3.0.2" ;; \
       timestral) PKGS="git+https://github.com/mistralai/timestral.git@a534bdbd244d64f3d9d743f46c7bf6fc330ed4ff" ;; \
+      tabpfn)    PKGS="tabpfn==2.0.9" ;; \
+      moment)    PKGS="momentfm==0.1.4" ;; \
+      tspulse)   PKGS="granite-tsfm==0.3.12" ;; \
       *) echo "unknown WORKER_MODEL $WORKER_MODEL" && exit 1 ;; \
     esac && \
     uv pip install --extra-index-url "$TORCH_INDEX" --index-strategy unsafe-best-match $PKGS starlette uvicorn

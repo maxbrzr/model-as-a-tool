@@ -9,18 +9,23 @@ unless it says so.
 
 ### Tools and models (STORY section 3 and 4)
 
-- [ ] `fill_gaps`: Kalman filter or Gaussian process first, then MOMENT / TSPulse
-- [ ] `estimate_quality` (soft sensor): Gaussian process, PLS, gradient boosting, TabPFN
-- [ ] `suggest_next_setpoint`: Gaussian process + Bayesian optimisation (PLAN.md), TabPFN
-- [ ] SARIMAX and gradient boosting in `forecast`: classical forecasts that can use a plan
-- [ ] TabPFN worker for `classify_window`, soft sensor, plan forecasts
-- [ ] MOMENT / TSPulse worker: check tasks and quality first (licences are fine: MIT, Apache 2.0)
-- [ ] TabPFN: only v2 allows commercial use, 2.5 and 3.5 are non-commercial
+- [x] `fill_gaps`: Kalman smoother and gradient boosting from related signals (2026-12-09, tests on synthetic data)
+- [x] `fill_gaps` with MOMENT / TSPulse and a Gaussian process (2026-12-09; on a smooth wave both foundation models are worse than the line)
+- [x] `estimate_quality` (soft sensor): ridge, PLS, Gaussian process, gradient boosting (2026-12-09, tests on synthetic data)
+- [x] `estimate_quality` with TabPFN (2026-12-09)
+- [x] `suggest_next_setpoint`: Gaussian process + expected improvement, constraints, batches (2026-12-09, tests on synthetic data)
+- [x] `suggest_next_setpoint` with TabPFN (2026-12-09; slow on CPU)
+- [x] SARIMAX and gradient boosting in `forecast`: classical forecasts that can use a plan (2026-12-09)
+- [x] TabPFN worker for `classify_window`, soft sensor, plan forecasts (2026-12-09)
+- [x] MOMENT / TSPulse workers: reconstruction and embeddings (2026-12-09); no zero-shot forecasts
+- [x] TabPFN: only v2 allows commercial use: pinned `tabpfn==2.0.9`; show "Built with PriorLabs-TabPFN" in a product
 - [ ] Timestral: clarify if KIT may use it (no rights above $20 M monthly revenue, the employer counts too)
-- [ ] Relation check with a foundation model (Chronos-2 or TiRex-2 with covariates)
-- [ ] `estimate_rul`: Gaussian process, Weibull, forecast of the wear curve
-- [ ] Sensor drift: CUSUM / EWMA in `check_quality` or `detect_anomalies`
-- [ ] More methods: matrix profile, autoencoder, MiniRocket, FFT features, dynamic time warping, Granger causality
+- [x] Relation check with a foundation model (Chronos-2 or TiRex-2 with covariates) (2026-12-09)
+- [x] `estimate_rul`: Gaussian process, Weibull, forecast of the wear curve as `extra` (2026-12-09; none beats the regression on FD003)
+- [x] Sensor drift: CUSUM / EWMA in `check_quality` and `detect_anomalies` (2026-12-09)
+- [x] More methods: matrix profile, autoencoder, MiniRocket, FFT features, dynamic time warping, Granger causality (2026-12-09)
+- [ ] Rebuild the tools image and give the new methods test cases; then offer them in the evals
+- [ ] Check the methods' claims against the literature before they go on a slide (MiniRocket is our own numpy version)
 
 ### Guiding and constraining the agent (STORY section 4)
 
@@ -44,7 +49,7 @@ unless it says so.
 - [ ] Against overfitting: choose 1–2 new datasets that nobody uses while improving tools, skill or descriptions; run them only for the final report
 - [ ] Fresh C-MAPSS engines before reporting a changed `estimate_rul` (the 80 fresh ones are seen now)
 - [ ] Test cases for similarity search (`find_similar` has none of its own)
-- [ ] Cases for the planned tasks (gaps, soft sensor, optimisation) and cases that need several tasks
+- [ ] Cases for the new tasks (gaps, soft sensor, optimisation; tools built 2026-12-09) and cases that need several tasks; then offer the three tools in the evals
 - [ ] Combine with SUPSI's plant graph
 
 ### First experiment for the talk: Python only vs tool suite

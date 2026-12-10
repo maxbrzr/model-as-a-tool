@@ -39,6 +39,9 @@ class Adapter:
     supports_past_covariates = False
     supports_future_covariates = False
     supports_embed = False
+    supports_forecast = True
+    supports_reconstruct = False
+    supports_tabular = False
     native_quantiles: list[float] = []
     note = ""
 
@@ -50,7 +53,9 @@ class Adapter:
                 "commercial_use": self.commercial_use, "native_quantiles": self.native_quantiles,
                 "past_covariates": self.supports_past_covariates,
                 "future_covariates": self.supports_future_covariates,
-                "embeddings": self.supports_embed, "device": DEVICE, "note": self.note,
+                "embeddings": self.supports_embed, "forecast": self.supports_forecast,
+                "reconstruct": self.supports_reconstruct, "tabular": self.supports_tabular,
+                "device": DEVICE, "note": self.note,
                 "loaded": self.model is not None}
 
     def load(self) -> None:
@@ -228,8 +233,165 @@ class Timestral(Adapter):
         return values, clamped, past_only + known
 
 
+class TabPFN(Adapter):
+    name = "tabpfn"
+    model_id = "Prior-Labs/TabPFN-v2 (tabpfn 2.0.9)"
+    license = "Prior Labs License 1.1 (Apache-2.0 + attribution: show 'Built with PriorLabs-TabPFN')"
+    supports_tabular = True
+    supports_past_covariates = supports_future_covariates = True
+    native_quantiles = NINE
+    note = ("Foundation model for small tables: soft sensor, optimisation, classification. Forecasts regress "
+            "the value on time and known-future covariates (as TabPFN-TS); no trend or season without them. "
+            "v2 only: later TabPFN weights are non-commercial.")
+    MAX_TRAIN = 1000 if DEVICE == "cpu" else 10_000  # TabPFN refuses more than 1000 rows on CPU
+
+    def load(self):
+        from tabpfn import TabPFNClassifier, TabPFNRegressor
+
+        self.model = {"reg": TabPFNRegressor(device=DEVICE, random_state=0),
+                      "clf": TabPFNClassifier(device=DEVICE, random_state=0)}
+        x = np.random.default_rng(0).normal(size=(20, 2))  # download both checkpoints now
+        self.model["reg"].fit(x, x[:, 0]).predict(x[:2])
+        self.model["clf"].fit(x, (x[:, 0] > 0).astype(int)).predict(x[:2])
+
+    def tabular(self, task, X_train, y_train, X_test, quantiles):
+        m = self.ensure()
+        if len(X_train) > self.MAX_TRAIN:  # keep the most recent rows: for forecasts the latest matter most
+            keep = np.arange(len(X_train) - self.MAX_TRAIN, len(X_train))
+            X_train, y_train = X_train[keep], y_train[keep]
+        if task == "classification":
+            c = m["clf"].fit(X_train, np.asarray(y_train).astype(str))
+            return {"classes": [str(k) for k in c.classes_], "probabilities": c.predict_proba(X_test).tolist()}
+        r = m["reg"].fit(X_train, np.asarray(y_train, dtype=float))
+        out = r.predict(X_test, output_type="quantiles", quantiles=list(quantiles))
+        return {"quantiles": {str(float(q)): np.asarray(v, dtype=float).tolist() for q, v in zip(quantiles, out)}}
+
+    def predict(self, ctx, horizon, quantiles, past, future):
+        n = len(ctx)
+        known = sorted(future)
+        t = np.arange(n + horizon, dtype=float)
+        X = np.column_stack([t] + [np.concatenate([past[k], future[k]]) for k in known])
+        ok = ~np.isnan(ctx)
+        out = self.tabular("regression", X[:n][ok], np.asarray(ctx)[ok], X[n:], NINE)
+        arr = np.array([out["quantiles"][str(q)] for q in NINE])
+        values, clamped = map_quantiles(NINE, arr, quantiles)
+        return values, clamped, known
+
+
+def _pad512(w: np.ndarray, length: int = 512) -> tuple[np.ndarray, np.ndarray, int]:
+    """Last `length` points, left-padded with zeros; returns (values, observed 0/1, pad)."""
+    w = np.asarray(w, dtype=np.float32)[-length:]
+    pad = length - len(w)
+    return np.r_[np.zeros(pad, np.float32), np.nan_to_num(w)], np.r_[np.zeros(pad), np.ones(len(w))], pad
+
+
+class Moment(Adapter):
+    name = "moment"
+    model_id = os.environ.get("MOMENT_MODEL", "AutonLab/MOMENT-1-large")
+    license = "MIT"
+    supports_forecast = False
+    supports_reconstruct = supports_embed = True
+    note = "Reconstruction (gaps, anomalies) and embeddings over 512-point windows; no zero-shot forecasts."
+
+    def load(self):
+        from momentfm import MOMENTPipeline
+
+        m = MOMENTPipeline.from_pretrained(self.model_id, model_kwargs={"task_name": "reconstruction"})
+        m.init()
+        self.model = m.to(DEVICE).eval()
+
+    def _batch(self, windows, masks=None):
+        import torch
+
+        xs, ims, ms, pads = [], [], [], []
+        for k, w in enumerate(windows):
+            x, im, pad = _pad512(w)
+            hidden = np.r_[np.zeros(pad, bool), np.asarray(masks[k], bool)[-(512 - pad):]] if masks is not None \
+                else np.zeros(512, bool)
+            xs.append(x); ims.append(im); ms.append(im * (~hidden)); pads.append(pad)
+        t = lambda a: torch.tensor(np.asarray(a, dtype=np.float32)).to(DEVICE)  # noqa: E731
+        return t(xs)[:, None, :], t(ims), t(ms), pads
+
+    def reconstruct(self, windows, masks):
+        import torch
+
+        m = self.ensure()
+        out = []
+        for s in range(0, len(windows), 32):
+            x, im, mk, pads = self._batch(windows[s: s + 32], masks[s: s + 32])
+            with torch.no_grad():
+                rec = _np(m(x_enc=x, input_mask=im, mask=mk).reconstruction)[:, 0, :]
+            out += [r[p:] for r, p in zip(rec, pads)]
+        return out
+
+    def embed(self, windows):
+        import torch
+
+        m = self.ensure()
+        out = []
+        for s in range(0, len(windows), 32):
+            x, im, _, _ = self._batch(windows[s: s + 32])
+            with torch.no_grad():
+                out.append(_np(m.embed(x_enc=x, input_mask=im, reduction="mean").embeddings))
+        return np.concatenate(out, axis=0)
+
+
+class TSPulse(Adapter):
+    name = "tspulse"
+    model_id = "ibm-granite/granite-timeseries-tspulse-r1"
+    revision = os.environ.get("TSPULSE_REVISION", "tspulse-hybrid-dualhead-512-p8-r1")
+    license = "Apache-2.0"
+    supports_forecast = False
+    supports_reconstruct = supports_embed = True
+    note = "Reconstruction (gaps, anomalies) and embeddings over 512-point windows; no forecasts here."
+
+    def load(self):
+        from tsfm_public.models.tspulse import TSPulseForReconstruction
+
+        self.model = TSPulseForReconstruction.from_pretrained(
+            self.model_id, revision=self.revision, num_input_channels=1, mask_type="user").to(DEVICE).eval()
+
+    def _run(self, windows, masks=None):
+        import torch
+
+        m = self.ensure()
+        xs, obs, pads = [], [], []
+        for k, w in enumerate(windows):
+            x, im, pad = _pad512(w)
+            hidden = np.r_[np.zeros(pad, bool), np.asarray(masks[k], bool)[-(512 - pad):]] if masks is not None \
+                else np.zeros(512, bool)
+            # padding counts as missing too, so the scaler ignores it
+            o = (im > 0) & ~hidden
+            x = np.where(o, x, 0.0)
+            xs.append(x); obs.append(o); pads.append(pad)
+        t = lambda a: torch.tensor(np.asarray(a, dtype=np.float32))[..., None].to(DEVICE)  # noqa: E731
+        with torch.no_grad():
+            return m(past_values=t(xs), past_observed_mask=t(obs), return_loss=False), pads
+
+    def reconstruct(self, windows, masks):
+        out = []
+        for s in range(0, len(windows), 32):
+            o, pads = self._run(windows[s: s + 32], masks[s: s + 32])
+            rec = _np(o.reconstruction_outputs)[:, :, 0]
+            out += [r[p:] for r, p in zip(rec, pads)]
+        return out
+
+    def embed(self, windows):
+        m = self.ensure()
+        R = int(getattr(m.config, "patch_register_tokens", 0) or 0)
+        out = []
+        for s in range(0, len(windows), 32):
+            o, _ = self._run(windows[s: s + 32])
+            h = _np(o.backbone_hidden_state)
+            h = h.reshape(len(h), -1, h.shape[-1])  # (batch, tokens, d); one channel
+            h = h[:, -R:, :] if R else h.mean(axis=1, keepdims=True)  # register tokens summarise the window
+            out.append(h.reshape(len(h), -1))
+        return np.concatenate(out, axis=0)
+
+
 ADAPTERS: dict[str, type[Adapter]] = {"chronos2": Chronos2, "timesfm25": TimesFM25, "tirex2": TiRex2,
-                                      "toto2": Toto2, "timestral": Timestral}
+                                      "toto2": Toto2, "timestral": Timestral, "tabpfn": TabPFN,
+                                      "moment": Moment, "tspulse": TSPulse}
 
 
 def get_adapter(name: str) -> Adapter:

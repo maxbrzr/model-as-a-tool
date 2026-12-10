@@ -143,6 +143,32 @@ def rul(unit: str, fleet: list[str], signals: Opt[list[str]] = typer.Option(None
 
 
 @app.command()
+def fill(series: str, method: str = "auto", using: Opt[list[str]] = typer.Option(None), start: Opt[str] = None,
+         end: Opt[str] = None, save_as: Opt[str] = None):
+    """Fill missing values and time gaps (kalman, regression from other signals, linear)."""
+    _print(core.fill_gaps, ref=series, method=method, using=using, start=start, end=end, save_as=save_as)
+
+
+@app.command()
+def softsensor(target: str, inputs: list[str], start: Opt[str] = None, end: Opt[str] = None, method: str = "auto",
+               window: int = 1, lag: int = 0, save_as: Opt[str] = None):
+    """Estimate a rarely measured value (lab) from signals measured all the time."""
+    _print(core.estimate_quality, target=target, inputs=inputs, start=start, end=end, method=method,
+           window=window, lag=lag, save_as=save_as)
+
+
+@app.command()
+def setpoint(objective: str, setpoints: list[str], goal: str = "maximize",
+             bounds: Opt[str] = typer.Option(None, help='JSON {"temp": [50, 90]}'),
+             constraints: Opt[str] = typer.Option(None, help='JSON [{"series": "impurity", "max": 0.5}]'),
+             n_suggestions: int = 1):
+    """Suggest the next trial's setpoints (Bayesian optimisation)."""
+    _print(core.suggest_next_setpoint, objective=objective, setpoints=setpoints, goal=goal,
+           bounds=json.loads(bounds) if bounds else None,
+           constraints=json.loads(constraints) if constraints else None, n_suggestions=n_suggestions)
+
+
+@app.command()
 def lagcorr(x: str, y: str, max_lag: int = 50, start: Opt[str] = None, end: Opt[str] = None,
             no_difference: bool = False):
     """Lagged cross-correlation."""

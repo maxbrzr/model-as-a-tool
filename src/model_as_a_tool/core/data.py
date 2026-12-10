@@ -296,3 +296,19 @@ def register_dataset(source: str, name: str, time_column: str | None = None,
             "end": fmt_time(loaded.index[-1]) if len(loaded) else None,
             "time_is_datetime": is_datetime_index(loaded.index),
             "dropped_non_numeric_columns": [c for c in df.columns[1:] if c not in loaded.columns]}
+
+
+def save_derived(name: str, df: pd.DataFrame, description: str,
+                 series_meta: dict[str, Any] | None = None) -> str:
+    """Store a tool's output (a filled or estimated series) as a dataset in the writable store, so other
+    tools can use it by reference ("name/column"). Overwrites an earlier one of the same name."""
+    if not _NAME_RE.match(name):
+        raise ValueError("save_as may only contain letters, digits, '_' and '-' (max 64)")
+    if any((d / f"{name}{s}").exists() for s in SUFFIXES for d in [data_dir()]):
+        raise FileExistsError(f"{name!r} is a source dataset; choose another save_as")
+    out_dir = user_data_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    df.rename_axis("time").reset_index().to_parquet(out_dir / f"{name}.parquet", index=False)
+    (out_dir / f"{name}.meta.json").write_text(json.dumps(
+        {"description": description, "derived": True, "series": series_meta or {}}, indent=1))
+    return name

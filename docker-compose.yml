@@ -25,7 +25,7 @@ services:
       MAT_DEVICE: ${MAT_DEVICE:-cpu}
       MAT_IMPORT_DIRS: /import
       # foundation models run in their own worker containers (profile "models")
-      MAT_WORKERS: ${MAT_WORKERS:-chronos2=http://chronos2:8100,tirex2=http://tirex2:8100,toto2=http://toto2:8100,timesfm25=http://timesfm25:8100,timestral=http://timestral:8100}
+      MAT_WORKERS: ${MAT_WORKERS:-chronos2=http://chronos2:8100,tirex2=http://tirex2:8100,toto2=http://toto2:8100,timesfm25=http://timesfm25:8100,timestral=http://timestral:8100,tabpfn=http://tabpfn:8100,moment=http://moment:8100,tspulse=http://tspulse:8100}
       MAT_ALLOW_RESTRICTED: ${MAT_ALLOW_RESTRICTED:-1}
       MAT_MAX_CHARS: ${MAT_MAX_CHARS:-8000}
     healthcheck:
@@ -69,6 +69,30 @@ services:
     profiles: [models]
     build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: timestral } }
     image: model-as-a-tool/worker-timestral
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  tabpfn:   # TabPFN v2 (tabpfn 2.0.9): tables (soft sensor, optimisation, classification), plan forecasts
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: tabpfn } }
+    image: model-as-a-tool/worker-tabpfn
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  moment:   # MOMENT-1: reconstruction (gaps, anomalies) and embeddings
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: moment, PYTHON_VERSION: "3.11" } }
+    image: model-as-a-tool/worker-moment
+    volumes: [hf-cache:/cache]
+    environment:
+      MAT_DEVICE: ${MAT_DEVICE:-cpu}
+
+  tspulse:  # IBM TSPulse: reconstruction (gaps, anomalies) and embeddings
+    profiles: [models]
+    build: { context: ., dockerfile: docker/worker.Dockerfile, args: { WORKER_MODEL: tspulse } }
+    image: model-as-a-tool/worker-tspulse
     volumes: [hf-cache:/cache]
     environment:
       MAT_DEVICE: ${MAT_DEVICE:-cpu}

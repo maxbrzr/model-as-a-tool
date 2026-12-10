@@ -9,6 +9,13 @@ Two estimators, both trained only on the given fleet (units that ran until failu
               fleet unit had left at the matching point.
 
 recommended_rul is the regression estimate; the similarity estimate is returned as context.
+
+Optional extra estimates (`extra`), returned next to them; recommended_rul does not change:
+  gp          Gaussian process on the same features and capped target, with a 90 % interval.
+  weibull     reliability baseline from the fleet lives alone (no sensors): remaining life of a unit that
+              has survived this many cycles, median and 10-90 % range.
+  wear_curve  forecast the unit's health index with a forecasting model (foundation model or ETS) until it
+              reaches the fleet's health index at failure.
 """
 
 from __future__ import annotations
@@ -45,8 +52,73 @@ def _ridge(X: np.ndarray, y: np.ndarray, alpha: float = 1.0) -> np.ndarray:
     return np.linalg.solve(Xb.T @ Xb + reg, Xb.T @ y)
 
 
+def _gp_rul(Xf, y, xu, cap):
+    import warnings
+
+    from sklearn.gaussian_process import GaussianProcessRegressor
+    from sklearn.gaussian_process.kernels import RBF, ConstantKernel, WhiteKernel
+
+    X = np.concatenate(Xf)
+    idx = np.linspace(0, len(X) - 1, min(len(X), 1500)).astype(int)
+    k = ConstantKernel() * RBF(np.ones(X.shape[1]), (1e-2, 1e3)) + WhiteKernel()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        g = GaussianProcessRegressor(k, normalize_y=True, random_state=0).fit(X[idx], y[idx])
+    m, sd = g.predict(xu[None], return_std=True)
+    m, sd = float(np.clip(m[0], 0, cap)), float(sd[0])
+    return {"rul": round(m, 1), "interval_90": [round(max(0.0, m - 1.645 * sd), 1), round(m + 1.645 * sd, 1)]}
+
+
+def _weibull_rul(lives, t0):
+    from scipy.stats import weibull_min
+
+    k, _, lam = weibull_min.fit(lives, floc=0)
+
+    def q(p):  # remaining life r with P(life > t0 + r | life > t0) = 1 - p
+        return float(lam * ((t0 / lam) ** k - np.log(1 - p)) ** (1 / k) - t0)
+
+    return {"rul": round(q(0.5), 1), "range_10_90": [round(q(0.1), 1), round(q(0.9), 1)],
+            "shape": round(float(k), 2), "scale": round(float(lam), 1),
+            "note": "fleet lives only, ignores the sensors: a baseline"}
+
+
+def _wear_curve_rul(hi_u, hi_f, lives, model):
+    from ..backends import get_backend
+
+    level = float(np.median([h[-5:].mean() for h in hi_f]))
+    if model == "trend":  # classical: quadratic trend through the health index, extrapolated
+        t = np.arange(len(hi_u))
+        c = np.polyfit(t, hi_u, 2)
+        resid = float(np.std(hi_u - np.polyval(c, t)))
+        tf = np.arange(len(hi_u), len(hi_u) + 1000)
+        curve = np.polyval(c, tf)
+
+        def first_t(off):
+            hit = np.where(curve + off >= level)[0]
+            return int(hit[0] + 1) if len(hit) else None
+
+        return {"rul": first_t(0), "range": [first_t(1.645 * resid), first_t(-1.645 * resid)], "model": "trend",
+                "failure_level": round(level, 3),
+                "note": "steps until a quadratic trend through the health index reaches the fleet's level at failure"}
+    b = get_backend(model)
+    horizon = int(np.clip(lives.max() - len(hi_u) + 50, 10, 1000))
+    q = [0.1, 0.5, 0.9]
+    v = b.predict(np.asarray(hi_u[-b.max_context:], dtype=float), horizon, q)
+
+    def first(arr):
+        hit = np.where(arr >= level)[0]
+        return int(hit[0] + 1) if len(hit) else None
+
+    mid, early, late = first(v[1]), first(v[2]), first(v[0])
+    return {"rul": mid, "range": [early, late], "model": b.name, "failure_level": round(level, 3),
+            "horizon": horizon,
+            "note": ("steps until the forecast health index reaches the fleet's level at failure; None = not "
+                     "within the horizon")}
+
+
 def estimate_rul(unit: str, fleet: list[str], signals: list[str] | None = None, smooth: int = 10,
-                 cap: int | None = None, window: int = 30) -> dict[str, Any]:
+                 cap: int | None = None, window: int = 30, extra: list[str] | None = None,
+                 model: str = "trend") -> dict[str, Any]:
     """unit / fleet: dataset names, one row per cycle (or time step), fleet units ran until failure."""
     if len(fleet) < 2:
         raise ValueError("Give at least 2 run-to-failure fleet datasets")
@@ -117,6 +189,20 @@ def estimate_rul(unit: str, fleet: list[str], signals: list[str] | None = None, 
                  if capped else "regression estimate; the similarity estimate is extra context and less accurate")
                 + ". health_index 0 = new, 1 = at failure (fleet scale).",
     }
+    unknown = set(extra or []) - {"gp", "weibull", "wear_curve"}
+    if unknown:
+        raise ValueError(f"extra may contain 'gp', 'weibull', 'wear_curve'; not {sorted(unknown)}")
+    for name in extra or []:
+        try:
+            if name == "gp":
+                out["gp"] = _gp_rul(Xf, y, Xu[-1], cap)
+            elif name == "weibull":
+                out["weibull"] = _weibull_rul(lives, len(u))
+            else:
+                out["wear_curve"] = _wear_curve_rul(hi_u, hi_f, lives, model)
+        except Exception as exc:  # noqa: BLE001 - one failing extra must not hide the main estimate
+            out[name] = {"error": f"{type(exc).__name__}: {exc}"}
     out["result_id"] = save_result("rul", out, {"tool": "estimate_rul", "unit": unit, "fleet": fleet,
-                                                "signals": signals, "smooth": smooth, "cap": cap})
+                                                "signals": signals, "smooth": smooth, "cap": cap,
+                                                "extra": extra, "model": model})
     return out

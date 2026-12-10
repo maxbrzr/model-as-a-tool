@@ -15,10 +15,12 @@ import pandas as pd
 from scipy.stats import chi2
 
 from ..backends import get_backend
+from .detectors import DETECTORS
 from .data import SeriesRef, fmt_time, get_frame, given, parse_time, resample
 from .results import save_result
 
-METHODS = ("zscore", "forecast_band", "hotelling_t2", "isolation_forest")
+METHODS = ("zscore", "forecast_band", "hotelling_t2", "isolation_forest", "cusum", "ewma", "matrix_profile",
+           "autoencoder", "reconstruction")
 FEATURES = ("value", "rolling_std")
 
 
@@ -127,6 +129,10 @@ def detect_anomalies(refs: list[str], method: str = "zscore", reference_start=No
         ref_score = -f.score_samples(((ref - mu) / sd).values)
         contrib = ((test - mu) / sd).values
         thr, unit = threshold or float(np.quantile(ref_score, 0.995)), "isolation score"
+    elif method in DETECTORS:
+        extra_args = (window,) if method in ("matrix_profile", "autoencoder") else \
+            (None if model == "auto" else model,) if method == "reconstruction" else ()
+        score, thr, contrib, unit, onsets = DETECTORS[method](ref, test, threshold, *extra_args)
     else:  # forecast_band: rolling chunked forecasts, univariate per series
         if len(cols) != 1:
             raise ValueError("forecast_band works on one series; call it per series")
@@ -151,6 +157,11 @@ def detect_anomalies(refs: list[str], method: str = "zscore", reference_start=No
 
     flag = score > thr
     events = _events(test.index, score, flag, max(1, min_run), contrib, cols)
+    drift = None
+    if method == "cusum" and onsets:
+        drift = [{"series": c, "direction": o["direction"], "estimated_onset": fmt_time(test.index[o["onset"]]),
+                  "alarm": fmt_time(test.index[o["alarm"]])} for c, o in sorted(onsets.items(),
+                                                                                  key=lambda kv: kv[1]["alarm"])]
     rid = save_result("an", {"series": cols, "method": method, "time": [fmt_time(t) for t in test.index],
                              "score": score, "threshold": thr},
                       {"tool": "detect_anomalies", "refs": refs, "method": method,
@@ -168,6 +179,7 @@ def detect_anomalies(refs: list[str], method: str = "zscore", reference_start=No
         "n_events": len(events),
         "first_event_start": events[0]["start"] if events else None,
         "events": events,
+        **({"drift_onsets": drift} if drift else {}),
     }
 
 

@@ -59,7 +59,7 @@ and want to move on to harder cases, real plants and other tasks (p. 15, p. 21).
 | Task | What it means | Goes in → comes out | Example |
 |---|---|---|---|
 | **Sensor check** | Is the data itself usable? A broken sensor can look like a broken machine, so this comes first. | one signal → list of gaps, frozen values, spikes, values out of range | The syrup flow meter shows exactly the same low value for hours. → "Frozen since 1:00. Don't trust it." |
-| **Filling gaps** ○ | Estimate missing values from the values around them or from other signals. | signal with holes → complete signal, marked as estimated | A sensor was offline for ten minutes.* → "The temperature was probably around 60 °C." |
+| **Filling gaps** ✅ | Estimate missing values from the values around them or from other signals. | signal with holes → complete signal, marked as estimated | A sensor was offline for ten minutes.* → "The temperature was probably around 60 °C." |
 | **Anomaly detection** | Is the data different from normal? Needs data from normal operation to compare with. It doesn't say what the cause is. | normal data + current data → unusual periods, with a score | A chemical plant with 52 signals, compared with a normal run. → "Yes, unusual since about hour 8." |
 | **Change detection** | When did a signal start to behave differently, and how: a jump, a slow drift, more noise? | one signal → times and kind of change | On a lab pump rig, a valve is closed for a few minutes. → "Flow drops at 13:25, recovers at 13:31." (true: 13:24:38 to 13:31:38) |
 | **Relation check** | Signals in a plant depend on each other. Learn the normal relation, then check whether it still holds. This finds faults that no single signal shows. | one signal + the signals that drive it → "fits" or "doesn't fit since ..." | The pump slowed from 50 % to 42 %, but the flow meter shows the same flow. → "They stopped matching shortly after 1:00." The agent concludes that the meter reads too high. |
@@ -67,8 +67,8 @@ and want to move on to harder cases, real plants and other tasks (p. 15, p. 21).
 | **Similarity search** | Where did the data look like this before? Needs no labels, only one example period. | one period + history → the most similar periods | "It looked like this last Tuesday."* → "Also on 3 March and 12 May." The agent can then look up what happened there. |
 | **Remaining-life estimation** | How long until a machine fails? Needs histories of similar machines that already failed. | this machine's data + failed machines → time left | A jet engine has run 203 cycles, and we have the histories of six that failed. → "About N cycles left." (true: 7) |
 | **Forecasting** | How will a signal continue? A good forecast gives a range, not only one value. With a **known plan** (shifts, maintenance), it can use what is already fixed for the future. | history, optionally a plan → future values with a range | A maintenance stop is planned for tomorrow. → "About X kWh, likely between Y and Z." |
-| **Soft sensor** ○ | Estimate a value that is hard or slow to measure from signals that are measured all the time. | process signals + a few lab values → estimated lab value now | Sugar is only measured in the lab once per shift.* → "Right now it is probably 10.7 °Bx." |
-| **Optimisation** ○ | Suggest the next setting to try, when each trial is expensive. | settings tried so far + results → next setting | Which oven temperature gives the least scrap?* → "Try 182 °C next." |
+| **Soft sensor** ✅ | Estimate a value that is hard or slow to measure from signals that are measured all the time. | process signals + a few lab values → estimated lab value now | Sugar is only measured in the lab once per shift.* → "Right now it is probably 10.7 °Bx." |
+| **Optimisation** ✅ | Suggest the next setting to try, when each trial is expensive. | settings tried so far + results → next setting | Which oven temperature gives the least scrap?* → "Try 182 °C next." |
 
 ○ = not built yet. \* = invented for illustration; the other examples come from our test cases ([Appendix A](#appendix-a-the-datasets)).
 Answers show what the agent should be able to say; X, Y, Z and N are placeholders. The change and
@@ -93,18 +93,18 @@ normal relation is weak (R² 0.16), because the pump hardly varies in normal ope
 
 | Task | Classical models and methods | Foundation models |
 |---|---|---|
-| Sensor check | ✅ rules (gaps, frozen values, spikes, range) · ○ control charts (CUSUM, EWMA) for slow sensor drift | ○ reconstruct the signal and compare (MOMENT, TSPulse) |
-| Filling gaps | ○ Kalman filter, Gaussian process | ○ MOMENT, TSPulse |
-| Anomaly detection | ✅ z-score, Hotelling T², isolation forest · ○ control charts, matrix profile, autoencoder | ✅ forecast band (any forecasting model below) · ○ MOMENT, TSPulse |
+| Sensor check | ✅ rules (gaps, frozen values, spikes, range) · ✅ control charts (CUSUM, EWMA) for slow sensor drift | ✅ reconstruct the signal and compare (MOMENT, TSPulse) |
+| Filling gaps | ✅ Kalman filter, Gaussian process, gradient boosting from related signals | ✅ MOMENT, TSPulse |
+| Anomaly detection | ✅ z-score, Hotelling T², isolation forest, control charts, matrix profile, autoencoder | ✅ forecast band (any forecasting model below), MOMENT, TSPulse |
 | Change detection | ✅ PELT (when), pattern rules (how) | – |
-| Relation check | ✅ ridge regression, Gaussian process, cross-correlation · ○ Granger causality | ○ Chronos-2 or TiRex-2: predict a signal from the ones that drive it, then compare |
-| Classification | ✅ k-nearest neighbours on features · ○ FFT features with gradient boosting, MiniRocket | ✅ k-nearest neighbours on Chronos-2 embeddings · ○ TabPFN on features, MOMENT |
-| Similarity search | ✅ comparison of features or shape · ○ matrix profile, dynamic time warping | ✅ Chronos-2 embeddings · ○ TSPulse |
-| Remaining-life estimation | ✅ ridge regression + similarity to failed machines · ○ Gaussian process, Weibull | ○ forecast the wear curve up to the failure limit |
-| Forecasting | ✅ ETS, seasonal naive, naive · ○ SARIMAX | ✅ Chronos-2, TiRex-2, Toto 2, TimesFM 2.5, Timestral |
-| Forecasting with a known plan | ○ SARIMAX, gradient boosting | ✅ Chronos-2, TiRex-2, Timestral · ○ TabPFN |
-| Soft sensor | ○ Gaussian process, PLS, gradient boosting | ○ TabPFN |
-| Optimisation | ○ Gaussian process + Bayesian optimisation | ○ TabPFN instead of the Gaussian process |
+| Relation check | ✅ ridge regression, Gaussian process, cross-correlation, Granger causality | ✅ Chronos-2 or TiRex-2: predict a signal from the ones that drive it, then compare |
+| Classification | ✅ k-nearest neighbours on features or FFT features, MiniRocket | ✅ k-nearest neighbours on Chronos-2, MOMENT or TSPulse embeddings, TabPFN on features |
+| Similarity search | ✅ comparison of features or shape (the matrix-profile distance), dynamic time warping | ✅ Chronos-2, MOMENT and TSPulse embeddings |
+| Remaining-life estimation | ✅ ridge regression + similarity to failed machines, Gaussian process, Weibull | ✅ forecast the wear curve up to the failure limit (weak on C-MAPSS) |
+| Forecasting | ✅ ETS, seasonal naive, naive, SARIMAX | ✅ Chronos-2, TiRex-2, Toto 2, TimesFM 2.5, Timestral |
+| Forecasting with a known plan | ✅ SARIMAX, gradient boosting | ✅ Chronos-2, TiRex-2, Timestral, TabPFN |
+| Soft sensor | ✅ Gaussian process, PLS, gradient boosting, ridge | ✅ TabPFN |
+| Optimisation | ✅ Gaussian process + Bayesian optimisation | ✅ TabPFN instead of the Gaussian process |
 
 **What the table shows:** no single model type covers everything, so the suite needs both. Foundation
 models are the natural choice for forecasting, and newer ones also aim at gaps, anomalies and
@@ -130,9 +130,9 @@ Each task becomes one or more tools. The agent picks the tool, and the models si
 | Remaining-life estimation | `estimate_rul` | histories of similar machines that failed exist |
 | Forecasting | `backtest_compare` | before trusting a forecast on a new signal, to see which model works best |
 | | `forecast` | you ask what happens next or whether a limit will be crossed; add the plan if there is one |
-| Filling gaps | `fill_gaps` ○ | a signal has holes and another tool needs complete data |
-| Soft sensor | `estimate_quality` ○ | a value is only measured rarely, but you need it now |
-| Optimisation | `suggest_next_setpoint` ○ | each trial is expensive and you want the most promising next one |
+| Filling gaps | `fill_gaps` ✅ | a signal has holes and another tool needs complete data |
+| Soft sensor | `estimate_quality` ✅ | a value is only measured rarely, but you need it now |
+| Optimisation | `suggest_next_setpoint` ✅ | each trial is expensive and you want the most promising next one |
 | Helpers: look at data, load data, list models | 7 tools, e.g. `view_series`, `list_models` | |
 
 ### How does the agent know which tool fits?
@@ -222,7 +222,7 @@ interesting result is **which kind of tool helps with which kind of task**, not 
 | Step | Status |
 |---|---|
 | Problems, tasks and models analysed | done, keeps growing |
-| First version of the tool suite as an MCP server (19 tools) | done for everything marked ✅ |
+| First version of the tool suite as an MCP server (22 tools) | done for everything marked ✅ |
 | Planned models, tools and constraints (○) | in parallel, see [TODOS.md](TODOS.md) |
 | Datasets prepared | done |
 | First trial runs with an agent | done, small |

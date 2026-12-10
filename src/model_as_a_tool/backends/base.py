@@ -22,6 +22,9 @@ class ForecastBackend(ABC):
     commercial_use: bool = True
     supports_covariates: bool = False
     supports_embed: bool = False
+    supports_forecast: bool = True
+    supports_reconstruct: bool = False  # rebuild hidden values of a window (moment, tspulse)
+    supports_tabular: bool = False  # regression / classification on tables (tabpfn)
     max_context: int = 10_000
     last_meta: dict = {}
 
@@ -71,7 +74,7 @@ def get_backend(name: str) -> ForecastBackend:
     if name == "auto":
         for candidate in AUTO_ORDER:
             b = _REGISTRY.get(candidate)
-            if b and _usable(b)[0]:
+            if b and b.supports_forecast and _usable(b)[0]:
                 return b
         name = "ets"
     if name not in _REGISTRY:
@@ -83,6 +86,22 @@ def get_backend(name: str) -> ForecastBackend:
     return b
 
 
+def find_backend(capability: str, model: str | None = None) -> ForecastBackend:
+    """A usable backend with a capability ('reconstruct', 'tabular', 'embed'), by name or the first one."""
+    attr = f"supports_{capability}"
+    names = [model] if model else list(_REGISTRY)
+    for n in names:
+        b = _REGISTRY.get(n)
+        if b is None:
+            raise KeyError(f"Unknown model {n!r}; available: {list(_REGISTRY)}")
+        ok, why = _usable(b)
+        if ok and getattr(b, attr, False):
+            return b
+        if model:
+            raise RuntimeError(f"Model {n!r} cannot {capability} here" + ("" if ok else f": {why}"))
+    raise RuntimeError(f"No running model worker can {capability}; start one (see list_models)")
+
+
 def list_backends() -> list[dict]:
     out = []
     for b in _REGISTRY.values():
@@ -90,6 +109,8 @@ def list_backends() -> list[dict]:
         out.append({"model": b.name, "family": b.family, "available": ok, "note": None if ok else why,
                     "license": b.license, "commercial_use": b.commercial_use,
                     "covariates": b.supports_covariates, "embeddings": b.supports_embed,
+                    "forecast": b.supports_forecast, "reconstruct": b.supports_reconstruct,
+                    "tabular": b.supports_tabular,
                     "description": b.description})
     return out
 

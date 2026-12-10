@@ -59,6 +59,9 @@ class RemoteBackend(ForecastBackend):
         self.commercial_use = bool(i.get("commercial_use", False))
         self.supports_covariates = bool(i.get("past_covariates"))
         self.supports_embed = bool(i.get("embeddings"))
+        self.supports_forecast = bool(i.get("forecast", True))
+        self.supports_reconstruct = bool(i.get("reconstruct"))
+        self.supports_tabular = bool(i.get("tabular"))
         self.description = f"{i.get('model_id')} ({self.license}) via worker. {i.get('note') or ''}".strip()
         return True, "ok"
 
@@ -75,6 +78,19 @@ class RemoteBackend(ForecastBackend):
         self.last_meta = {"clamped_quantiles": out.get("clamped_quantiles", []),
                           "covariates_used": out.get("covariates_used", []), "seconds": out.get("seconds")}
         return np.asarray(out["values"], dtype=float)
+
+    def reconstruct(self, windows: list[np.ndarray], masks: list[np.ndarray]) -> list[np.ndarray]:
+        out = _http(f"{self.url}/reconstruct", {"windows": [np.asarray(w, dtype=float).tolist() for w in windows],
+                                                 "masks": [np.asarray(m, dtype=int).tolist() for m in masks]})
+        return [np.asarray(r, dtype=float) for r in out["reconstructions"]]
+
+    def tabular(self, task: str, X_train, y_train, X_test, quantiles=(0.1, 0.5, 0.9)) -> dict:
+        y = np.asarray(y_train)
+        return _http(f"{self.url}/tabular", {"task": task, "X_train": np.asarray(X_train, dtype=float).tolist(),
+                                             "y_train": y.tolist() if task == "classification" else
+                                             y.astype(float).tolist(),
+                                             "X_test": np.asarray(X_test, dtype=float).tolist(),
+                                             "quantiles": list(quantiles)})
 
     def embed(self, windows: list[np.ndarray]) -> np.ndarray:
         out = _http(f"{self.url}/embed", {"windows": [np.asarray(w, dtype=float).tolist() for w in windows]})

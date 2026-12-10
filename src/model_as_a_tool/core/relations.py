@@ -68,10 +68,46 @@ def compare_windows(refs: list[str], a_start, a_end, b_start, b_end) -> dict[str
             "series": ok + [r for r in rows if r.get("effect_size") is None]}
 
 
+def _granger(df: pd.DataFrame, max_lag: int) -> dict[str, Any]:
+    """Does the past of one series improve the prediction of the other beyond its own past? Both directions,
+    F-test per lag up to max_lag (at most 20); smallest p-value with a Bonferroni correction over lags."""
+    from statsmodels.tsa.stattools import adfuller, grangercausalitytests
+
+    v = df.values
+    if len(v) > 5000:
+        v = v[np.linspace(0, len(v) - 1, 5000).astype(int)]
+    # Difference only when a series has a unit root: differencing a stationary series fakes feedback.
+    differenced = any(adfuller(v[:, j], autolag="AIC", result_object=False)[1] > 0.05 for j in range(2))
+    if differenced:
+        v = np.diff(v, axis=0)
+    L = int(max(1, min(max_lag, 20, len(v) // 10)))
+    out = {}
+    for name, cols in (("x_causes_y", [1, 0]), ("y_causes_x", [0, 1])):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = grangercausalitytests(v[:, cols], maxlag=L)
+        p = {lag: float(r[0]["ssr_ftest"][1]) for lag, r in res.items()}
+        best = min(p, key=p.get)
+        out[name] = {"best_lag_samples": int(best), "p_value": min(1.0, p[best] * L), "significant": p[best] * L < 0.01}
+    a, b = out["x_causes_y"]["significant"], out["y_causes_x"]["significant"]
+    out["interpretation"] = ("x helps predict y, not the other way round" if a and not b else
+                             "y helps predict x, not the other way round" if b and not a else
+                             "both help predict each other (feedback loop or a common cause)" if a and b else
+                             "neither helps predict the other")
+    out["differenced"] = bool(differenced)
+    out["note"] = ("Granger causality = predictive, not proof of physical cause; a hidden common driver "
+                   "can produce it. p_value is Bonferroni-corrected over lags; significant at 0.01.")
+    return out
+
+
 def lagged_correlation(x: str, y: str, max_lag: int = 50, start=None, end=None,
-                       difference: bool = True) -> dict[str, Any]:
-    """Cross-correlation of x and y over lags -max_lag..max_lag (in samples)."""
+                       difference: bool = True, granger: bool = False) -> dict[str, Any]:
+    """Cross-correlation of x and y over lags -max_lag..max_lag (in samples); with granger=True also a
+    Granger causality test in both directions."""
     df = get_frame([x, y], start, end)
+    extra = {"granger": _granger(df, max_lag)} if granger else {}
     if difference:
         df = df.diff().dropna()
     a, b = df.iloc[:, 0].values, df.iloc[:, 1].values
@@ -88,11 +124,35 @@ def lagged_correlation(x: str, y: str, max_lag: int = 50, start=None, end=None,
     best = int(np.nanargmax(np.abs(corr)))
     lag = list(lags)[best]
     dt = median_dt(df.index)
-    return {"x": x, "y": y, "differenced": difference, "n": int(len(df)),
+    return {**extra, "x": x, "y": y, "differenced": difference, "n": int(len(df)),
             "corr_at_lag0": float(corr[max_lag]), "best_lag_samples": lag,
             "best_lag_time": float(lag * dt), "best_corr": float(corr[best]),
             "interpretation": ("x leads y" if lag > 0 else "y leads x" if lag < 0 else "simultaneous")
             + f" by {abs(lag)} samples (corr {corr[best]:.2f})"}
+
+
+def _free_run(backend, df: pd.DataFrame, t0, n: int, chunk: int = 128) -> tuple[np.ndarray, np.ndarray]:
+    """Predict df's first column for n steps from t0 on, from the other columns (known inputs), feeding the
+    model its own predictions instead of the measured target. Returns (median, sd from the 10-90 % band)."""
+    i0 = df.index.get_loc(t0)
+    if i0 < 32:
+        raise ValueError("a foundation-model relation check needs at least 32 points before the test window")
+    if n > 40 * chunk:
+        raise ValueError(f"test window of {n} points is too long for the model; narrow start/end (max {40 * chunk})")
+    y = list(df.iloc[:i0, 0].values.astype(float))
+    X = df.iloc[:, 1:].values.astype(float)
+    names = [str(c).split("/")[-1] for c in df.columns[1:]]
+    med, sd = [], []
+    for a in range(0, n, chunk):
+        h = min(chunk, n - a)
+        ctx = np.asarray(y[-backend.max_context:])
+        lo_i = i0 + a - len(ctx)
+        past = {k: X[lo_i: i0 + a, j] for j, k in enumerate(names)}
+        fut = {k: X[i0 + a: i0 + a + h, j] for j, k in enumerate(names)}
+        q = backend.predict(ctx, h, [0.1, 0.5, 0.9], None, past, fut)
+        med.append(q[1]); sd.append((q[2] - q[0]) / 2.563)
+        y += list(q[1])
+    return np.concatenate(med), np.concatenate(sd)
 
 
 def relation_check(target: str, inputs: list[str], reference_start=None, reference_end=None,
@@ -146,7 +206,26 @@ def relation_check(target: str, inputs: list[str], reference_start=None, referen
         sigma_r = float(np.std(yr - pred_r))
         info["kernel"] = str(m.kernel_)
     else:
-        raise ValueError("model must be 'linear' or 'gp'")
+        from ..backends import get_backend
+
+        try:
+            backend = get_backend(model)
+        except KeyError:
+            raise ValueError("model must be 'linear', 'gp' or a forecasting model with covariates=true "
+                             "(chronos2, tirex2, timestral, sarimax, gbm; see list_models)") from None
+        if not backend.supports_covariates:
+            raise ValueError(f"{backend.name} cannot use covariates; pick one with covariates=true")
+        pred_t, std_t = _free_run(backend, df, test.index[0], len(test))
+        # reference fit: how well the same model rebuilds the last part of the reference. Its error is added
+        # to the model's own band, which is too narrow when the model runs on its own predictions.
+        n_chk = min(len(ref) // 3, 256)
+        pr, _ = _free_run(backend, df, ref.index[-n_chk], n_chk)
+        pred_r = np.r_[yr[: len(yr) - n_chk], pr]
+        sigma_r = float(np.sqrt(np.mean((yr[-n_chk:] - pr) ** 2)))
+        z = (yt - pred_t) / np.sqrt(std_t ** 2 + sigma_r ** 2 + 1e-24)
+        info["model"] = backend.name
+        info["note"] = ("the model sees the target only before the test window, then predicts it from the "
+                        "inputs alone (its own predictions as context), so a lasting break is not absorbed")
 
     r2 = 1 - np.var(yr - pred_r) / (np.var(yr) or 1e-12)
     flag = np.abs(z) > threshold_sigma

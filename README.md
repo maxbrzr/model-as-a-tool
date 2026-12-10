@@ -65,28 +65,54 @@ then explains the result.
 
 ## Tools
 
-There are 19, grouped by the question they answer.
+There are 22, grouped by the question they answer. Many have several methods: the table names them.
 
 | Question | Tool | Method |
 |---|---|---|
 | **What data is there?** | `list_datasets`, `describe_series`, `view_series`, `plot_series` | – |
 | Load my file | `register_dataset` | – |
-| Can I trust this sensor? | `check_quality` | rules: gaps, flatlines, spikes, range |
-| **What's abnormal, and since when?** | `detect_anomalies` | z-score, Hotelling T², isolation forest, forecast bands; on the level or the spread (`feature="rolling_std"`) |
+| Can I trust this sensor? | `check_quality` | rules: gaps, flatlines, spikes, range; CUSUM for slow drift (with `reference_end`) |
+| **What's abnormal, and since when?** | `detect_anomalies` | z-score, Hotelling T², isolation forest, CUSUM and EWMA control charts, matrix profile, autoencoder, forecast bands, reconstruction by MOMENT or TSPulse; on the level or the spread (`feature="rolling_std"`) |
 | When did the behaviour change? | `detect_change_points` | PELT: level, variance or slope |
 | **What's the cause?** What changed? | `compare_windows` | effect size, effect against the trend, spread ratio |
 | *How* did each signal change? | `characterize_change` (new) | step, drift, variance increase, oscillation, stick-slip |
-| Does a signal still agree with what drives it? | `relation_check` | ridge regression, Gaussian process |
-| Does A lead B? | `lagged_correlation` | cross-correlation |
-| **What happens next?** | `forecast`, `backtest_compare` | foundation models, ETS, (seasonal) naive; optional covariates |
-| How long until it fails? | `estimate_rul` (new) | regression and similarity to units that ran to failure |
-| **Have we seen this before?** | `find_similar` | features, shape or embeddings |
-| Which of my labelled examples is it? | `classify_window` | k-nearest neighbours; can answer "unknown" |
+| Does a signal still agree with what drives it? | `relation_check` | ridge regression, Gaussian process, Chronos-2 or TiRex-2 with the inputs as covariates |
+| Does A lead B? | `lagged_correlation` | cross-correlation, Granger causality |
+| **What happens next?** | `forecast`, `backtest_compare` | foundation models, TabPFN, SARIMAX, gradient boosting, ETS, (seasonal) naive; optional covariates |
+| How long until it fails? | `estimate_rul` (new) | regression and similarity to units that ran to failure; extra: Gaussian process, Weibull, wear curve |
+| A signal has holes | `fill_gaps` (new, 2026-12-09) | Kalman smoother, Gaussian process, gradient boosting from related signals, MOMENT or TSPulse; checked against linear interpolation on hidden known stretches |
+| A value is measured only rarely (lab) | `estimate_quality` (new, 2026-12-09) | soft sensor: ridge, PLS, Gaussian process, gradient boosting, TabPFN, best by cross-validation; compared with holding the last lab value |
+| Which setting to try next? | `suggest_next_setpoint` (new, 2026-12-09) | Bayesian optimisation: Gaussian process or TabPFN, expected improvement, constraints |
+| **Have we seen this before?** | `find_similar` | features, shape, dynamic time warping, FFT, MiniRocket or embeddings (Chronos-2, MOMENT, TSPulse) |
+| Which of my labelled examples is it? | `classify_window` | k-nearest neighbours on features, FFT or embeddings; MiniRocket + ridge; TabPFN; can answer "unknown" |
 | Helpers | `list_models`, `get_result` | – |
 
 "New" means built on 2026-12-01 and tested without an LLM only (see
 [fresh cases](#the-new-tools-on-fresh-cases-no-llm)). An agent has
 used `estimate_rul` since (see below), but not `characterize_change`, nor the `rolling_std` and trend options.
+`fill_gaps`, `estimate_quality` and `suggest_next_setpoint` (2026-12-09) are tested on synthetic data in
+`tests/test_tools.py` only: no benchmark cases and no agent run yet, and the benchmark evals don't offer them.
+`fill_gaps` and `estimate_quality` save their output as a dataset (`<dataset>_filled`, `<dataset>_soft`), so
+the other tools can use it by reference.
+
+**More models (2026-12-09), measured without an LLM; no agent has used them yet.** None of them changes a
+default, and the benchmark evals offer the same tools as before.
+
+| Check | Result |
+|---|---|
+| CWRU bearings, 40 fresh cases (seen before) | `fft` 40/40, `embedding` with MOMENT 40/40 or TSPulse 40/40, `tabpfn` 40/40, `features` 38/40, `minirocket` 36/40. FFT features with gradient boosting got 25/40, so `fft` uses nearest neighbours |
+| Energy with the plan, 3-window backtest (MASE) | SARIMAX 0.65, gradient boosting 0.69, TabPFN 0.90, seasonal naive 1.92, ETS 2.55 |
+| C-MAPSS FD003, 94 engines, within 20 cycles | regression (`recommended_rul`) 58/94, Gaussian process 48/94, quadratic wear curve 22/94, Weibull 18/94, wear curve forecast by ETS, Chronos-2 or TiRex-2 6–7/94 (the forecast rarely reaches the failure level) |
+| Dosing simulator, pump speed, reference 0–0.9 h | CUSUM and EWMA catch the meter drift at 1.01–1.05 h (onset about 1.0 h). On the normal run CUSUM still flags a small shift (−0.33 against −8 for the drift): the reference is short |
+| Dosing, flow against pump speed (`relation_check`) | Chronos-2 and TiRex-2 keep the normal run (at most 1 point flagged) and catch drift and wear. Free-running SARIMAX and gradient boosting are unreliable here, so use the foundation models |
+| Gap filling on a smooth wave (hidden stretches of 15 points) | Gaussian process 0.21, Kalman 0.22, linear 0.25, TSPulse 0.33, MOMENT 0.73: the foundation models don't beat the line on such a signal; the tool reports it |
+| Soft sensor, synthetic (cross-validated error) | Gaussian process 0.133, TabPFN 0.134, gradient boosting 0.24, ridge 0.38; holding the last lab value 1.56 |
+
+New workers: TabPFN v2 (`tabpfn==2.0.9`, the last release with the v2 weights; later weights are
+non-commercial; licence Apache 2.0 plus attribution, a product must show "Built with PriorLabs-TabPFN"),
+MOMENT-1-large (MIT, Python 3.11 image) and TSPulse (Apache 2.0). TabPFN uses at most 1000 training rows on
+CPU and is slow there (the optimiser took 449 s for 8 steps). `tests/test_tools.py` tests them when
+`MAT_TEST_WORKERS` names their URLs.
 
 **First agent run with `estimate_rul` (2026-12-03):** 40 random fresh C-MAPSS engines (`n_cases=40`, seed 0),
 Inspect's agent, classical tools, one attempt: 22/40, mean error 24 cycles. On the same engines: hand-written

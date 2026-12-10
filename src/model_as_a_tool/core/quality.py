@@ -21,7 +21,7 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 
 def check_quality(ref: str, start=None, end=None, flatline_min_points: int = 30,
-                  spike_z: float = 8.0) -> dict[str, Any]:
+                  spike_z: float = 8.0, reference_end=None) -> dict[str, Any]:
     s = get_series(ref, start, end)
     idx = s.index
     issues: list[dict[str, Any]] = []
@@ -71,6 +71,23 @@ def check_quality(ref: str, start=None, end=None, flatline_min_points: int = 30,
             for a, b in _runs(bad):
                 issues.append({"type": "out_of_range", "start": fmt_time(v.index[a]), "end": fmt_time(v.index[b]),
                                "n_points": b - a + 1, "limits": [lo, hi]})
+
+    # Slow drift (CUSUM control chart): only with a known-good stretch [start, reference_end] to compare with
+    if reference_end is not None and reference_end != "":
+        from .data import parse_time
+        from .detectors import cusum
+
+        cut = parse_time(reference_end, v.index)
+        ref_part, test_part = v.loc[:cut].to_frame(), v.loc[cut:].iloc[1:].to_frame()
+        if len(ref_part) < 10 or len(test_part) < 5:
+            raise ValueError("reference_end leaves too few points before or after it for the drift check")
+        _, _, _, _, onsets = cusum(ref_part, test_part, None)
+        for o in onsets.values():
+            seg = test_part.iloc[o["onset"]:, 0]
+            issues.append({"type": "drift", "direction": o["direction"],
+                           "estimated_onset": fmt_time(test_part.index[o["onset"]]),
+                           "alarm": fmt_time(test_part.index[o["alarm"]]),
+                           "mean_shift_since_onset": float(seg.mean() - ref_part.iloc[:, 0].mean())})
 
     counts = pd.Series([i["type"] for i in issues]).value_counts().to_dict() if issues else {}
     return {

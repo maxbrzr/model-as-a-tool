@@ -11,6 +11,12 @@ Representations ("method"):
   features   per-series statistics (level, spread, slope, roughness, autocorrelation,
              spectral balance, kurtosis, crest factor); keeps level information
   embedding  foundation-model embeddings from a worker that supports them (e.g. chronos2)
+  fft        the features plus the energy in 16 frequency bands (log scale), nearest neighbours as usual
+             (gradient boosting on these features was worse on CWRU without an LLM: 25/40 vs 40/40)
+  minirocket MiniRocket convolution features (core/rocket.py); classify_window trains a ridge classifier
+  tabpfn     (classify_window only) the fft features, classified by TabPFN v2 (needs its worker)
+  dtw        (find_similar only) dynamic time warping on z-normalised windows: shapes that match after
+             stretching or shifting in time; the best 200 shape matches are re-ranked
 """
 
 from __future__ import annotations
@@ -39,7 +45,8 @@ def _features(w: np.ndarray) -> np.ndarray:
     for x in w:
         d = np.diff(x)
         sd = x.std()
-        ac1 = float(np.corrcoef(x[:-1], x[1:])[0, 1]) if sd > 1e-12 and len(x) > 2 else 0.0
+        with np.errstate(invalid="ignore", divide="ignore"):  # a flat part has no autocorrelation
+            ac1 = float(np.corrcoef(x[:-1], x[1:])[0, 1]) if sd > 1e-12 and len(x) > 2 else 0.0
         spec = np.abs(np.fft.rfft(x - x.mean())) ** 2
         half = len(spec) // 2
         hf = spec[half:].sum() / (spec.sum() + 1e-12)
@@ -68,11 +75,47 @@ def _window(df: pd.DataFrame, start, end) -> np.ndarray:
     return w
 
 
-def _represent(wins: np.ndarray, method: str, model: str | None, refs: list[str]) -> np.ndarray:
-    if method == "shape":
+def _fft_bands(w: np.ndarray, n_bands: int = 16) -> np.ndarray:
+    out = []
+    for x in w:
+        spec = np.abs(np.fft.rfft(x - x.mean())) ** 2
+        edges = np.unique(np.linspace(1, len(spec), n_bands + 1).astype(int))
+        bands = [spec[a:b].sum() for a, b in zip(edges[:-1], edges[1:])]
+        bands += [0.0] * (n_bands - len(bands))
+        out += list(np.log1p(np.asarray(bands) / (spec.sum() + 1e-12) * 1e3))
+    return np.asarray(out)
+
+
+def _dtw(q: np.ndarray, C: np.ndarray, band: int) -> np.ndarray:
+    """DTW distance of query q (m,) to each candidate row of C (n, m), Sakoe-Chiba band, vectorised over C."""
+    m = len(q)
+    D = np.full((len(C), m + 1, m + 1), np.inf)
+    D[:, 0, 0] = 0
+    for i in range(1, m + 1):
+        for j in range(max(1, i - band), min(m, i + band) + 1):
+            cost = (q[i - 1] - C[:, j - 1]) ** 2
+            D[:, i, j] = cost + np.minimum(np.minimum(D[:, i - 1, j], D[:, i, j - 1]), D[:, i - 1, j - 1])
+    return np.sqrt(D[:, m, m] / m)
+
+
+def _represent(wins: np.ndarray, method: str, model: str | None, refs: list[str],
+               n_fit: int | None = None) -> np.ndarray:
+    if method in ("shape", "dtw"):
         return _znorm(wins).reshape(len(wins), -1)
-    if method == "features":
-        return np.stack([_features(w) for w in wins])
+    if method == "features":  # nan_to_num: a flat stretch inside a window has no autocorrelation
+        return np.nan_to_num(np.stack([_features(w) for w in wins]))
+    if method in ("fft", "tabpfn"):
+        return np.nan_to_num(np.stack([np.r_[_features(w), _fft_bands(w)] for w in wins]))
+    if method == "minirocket":
+        from . import rocket
+
+        fit_part = wins[: n_fit or len(wins)]
+        feats = []
+        for i in range(wins.shape[1]):  # per signal, scaled with the fitting windows' level and spread
+            mu, sd = fit_part[:, i].mean(), fit_part[:, i].std() or 1.0
+            x = (wins[:, i] - mu) / sd
+            feats.append(rocket.transform(x, rocket.fit((fit_part[:, i] - mu) / sd)))
+        return np.concatenate(feats, axis=1)
     if method == "embedding":
         from ..backends import get_backend
 
@@ -82,7 +125,8 @@ def _represent(wins: np.ndarray, method: str, model: str | None, refs: list[str]
                              "(see list_models) or method='shape'/'features'")
         per_series = [backend.embed([w[i] for w in wins]) for i in range(wins.shape[1])]
         return np.concatenate(per_series, axis=1)
-    raise ValueError("method must be 'shape', 'features' or 'embedding'")
+    raise ValueError("method must be 'shape', 'features', 'fft', 'minirocket', 'dtw' (find_similar), "
+                     "'tabpfn' (classify_window) or 'embedding'")
 
 
 def _standardize(train: np.ndarray, *others: np.ndarray):
@@ -94,6 +138,9 @@ def _standardize(train: np.ndarray, *others: np.ndarray):
 def find_similar(series: list[str], query_start, query_end, search_start=None, search_end=None,
                  top_k: int = 5, method: str = "features", model: str | None = None) -> dict[str, Any]:
     """Top-k non-overlapping windows that look most like the query window (same series)."""
+    if method == "tabpfn":
+        raise ValueError("tabpfn classifies (classify_window); for search use 'features', 'shape', 'dtw', 'fft', "
+                         "'minirocket' or 'embedding'")
     df = get_frame(series)
     q = _window(df, query_start, query_end)
     m = q.shape[1]
@@ -104,10 +151,22 @@ def find_similar(series: list[str], query_start, query_end, search_start=None, s
     if len(wins) == 0:
         raise ValueError("Search range is shorter than the query window")
     reps = _represent(np.concatenate([q[None], wins]), method, model, series)
-    if method == "features":
+    if method in ("features", "fft", "minirocket"):
         reps = np.concatenate(_standardize(reps), axis=0)
     rq, rw = reps[0], reps[1:]
-    if method == "embedding":
+    if method == "dtw":
+        dist = np.sqrt(((rw - rq) ** 2).mean(axis=1))  # shape distance to pre-rank
+        # DTW for the 200 best shape matches, plus 200 random windows for an honest median_distance
+        rand = np.random.default_rng(0).choice(len(rw), min(200, len(rw)), replace=False)
+        top = np.unique(np.r_[np.argsort(dist)[:200], rand])
+        k = len(series)
+        qz, wz = rq.reshape(k, m), rw[top].reshape(len(top), k, m)
+        band = max(1, m // 10)
+        dd = sum(_dtw(qz[i], wz[:, i], band) for i in range(k)) / k
+        dist = np.full(len(rw), np.inf)
+        dist[top] = dd
+        dtw_background = float(np.median(dist[rand]))
+    elif method == "embedding":
         rq_n, rw_n = rq / (np.linalg.norm(rq) + 1e-12), rw / (np.linalg.norm(rw, axis=1, keepdims=True) + 1e-12)
         dist = 1 - rw_n @ rq_n
     else:
@@ -118,6 +177,8 @@ def find_similar(series: list[str], query_start, query_end, search_start=None, s
     order = np.argsort(dist)
     picked: list[int] = []
     for i in order:
+        if not np.isfinite(dist[i]):
+            break
         if abs(pos[i] - q0) < m:  # overlaps the query itself
             continue
         if any(abs(pos[i] - pos[j]) < m for j in picked):
@@ -132,7 +193,7 @@ def find_similar(series: list[str], query_start, query_end, search_start=None, s
         matches.append({"start": fmt_time(starts[i]), "end": fmt_time(df.index[pos[i] + m - 1]),
                         "distance": float(dist[i]),
                         "mean_vs_query": {s: float(w[k].mean() - q_mean[k]) for k, s in enumerate(series)}})
-    background = float(np.median(dist))
+    background = dtw_background if method == "dtw" else float(np.median(dist))
     return {"series": series, "method": method, "query": [fmt_time(df.index[q0]), fmt_time(df.index[q0 + m - 1])],
             "window_samples": m, "candidates_compared": int(len(wins)),
             "median_distance": background,
@@ -196,10 +257,21 @@ def classify_window(series: list[str], examples: list[dict], start=None, end=Non
         t_starts = [fmt_time(s) for s in starts]
         t_ends = [fmt_time(df.index[p + m - 1]) for p in pos]
 
-    reps = _represent(np.concatenate([X, T]), method, model, series)
+    if method == "dtw":
+        raise ValueError("dtw is for find_similar; use 'shape', 'features', 'fft' or 'minirocket' here")
+    reps = _represent(np.concatenate([X, T]), method, model, series, n_fit=len(X))
     rx, rt = reps[: len(X)], reps[len(X):]
     if method != "shape":
         rx, rt = _standardize(rx, rt)
+    trained = None  # minirocket: a ridge classifier trained on the example windows instead of kNN votes
+    if method == "minirocket":
+        from sklearn.linear_model import RidgeClassifierCV
+
+        trained = RidgeClassifierCV(alphas=np.logspace(-3, 3, 10)).fit(rx, y)
+    elif method == "tabpfn":
+        from .tabular import TabClassifier
+
+        trained = TabClassifier(model).fit(rx, y)
     d_xx = np.sqrt(((rx[:, None] - rx[None]) ** 2).mean(-1))
     np.fill_diagonal(d_xx, np.inf)
     same = y[:, None] == y[None]
@@ -212,10 +284,23 @@ def classify_window(series: list[str], examples: list[dict], start=None, end=Non
     k = int(max(1, min(k, len(X))))
     labels = sorted({str(v) for v in y})
     results = []
+    if trained is not None:
+        if hasattr(trained, "predict_proba"):
+            P = trained.predict_proba(rt)
+        else:
+            dec = np.atleast_2d(trained.decision_function(rt))
+            if dec.shape[0] == 1 and len(trained.classes_) == 2:
+                dec = np.c_[-dec.ravel(), dec.ravel()]
+            elif dec.shape[1] == 1:
+                dec = np.c_[-dec[:, 0], dec[:, 0]]
+            e = np.exp(dec - dec.max(1, keepdims=True))
+            P = e / e.sum(1, keepdims=True)
+        cls = [str(c) for c in trained.classes_]
     for i in range(len(rt)):
         nn = np.argsort(d[i])[:k]
         w = 1 / (d[i, nn] + 1e-9)
-        probs = {lab: float(w[y[nn] == lab].sum() / w.sum()) for lab in labels}
+        probs = {lab: float(w[y[nn] == lab].sum() / w.sum()) for lab in labels} if trained is None else \
+            {lab: float(P[i, cls.index(lab)]) if lab in cls else 0.0 for lab in labels}
         best = max(probs, key=probs.get)
         label = best if d[i, nn[0]] <= unknown_at else "unknown"
         results.append({"start": t_starts[i], "end": t_ends[i], "label": label,

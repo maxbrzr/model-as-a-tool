@@ -297,3 +297,246 @@ def test_find_similar_bounds_memory(tmp_path, monkeypatch):
     monkeypatch.setenv("MAT_DATA_DIR", str(tmp_path))
     out = core.find_similar(["vib/v"], 0, 11_999)
     assert out["candidates_compared"] * out["window_samples"] <= similarity.MAX_VALUES * 1.01
+
+
+# --- planned tasks: filling gaps, soft sensor, optimisation ---------------------------------------
+
+
+def _write(workspace, name, df):
+    df.to_csv(workspace / f"{name}.csv", index=False)
+
+
+def test_fill_gaps_kalman_and_regression(workspace):
+    rng = np.random.default_rng(1)
+    t = np.arange(2000.0)
+    drive = np.sin(t / 15) + 0.3 * rng.normal(size=len(t)).cumsum() / 10  # fast-moving input
+    temp = 50 + 3 * drive + 0.05 * rng.normal(size=len(t))
+    holes = temp.copy()
+    for a in range(100, 1900, 150):
+        holes[a: a + 12] = np.nan
+    _write(workspace, "gappy", pd.DataFrame({"t": t, "temp": holes, "drive": drive}))
+    # also a time gap: rows 1950-1959 dropped entirely
+    df = pd.read_csv(workspace / "gappy.csv")
+    _write(workspace, "gappy", df[(df.t < 1950) | (df.t >= 1960)])
+
+    k = core.fill_gaps("gappy/temp")
+    assert k["method"] == "kalman" and k["n_missing"] == 12 * 12 + 10
+    from model_as_a_tool.core.data import get_series
+    filled = get_series(k["saved_as"])
+    assert filled.notna().all() and len(filled) == 2000
+    assert get_series("gappy_filled/temp_estimated").sum() == k["n_missing"]
+
+    r = core.fill_gaps("gappy/temp", using=["drive"], save_as="gappy_reg")
+    chk = r["check_on_known_values"]
+    assert r["method"] == "regression"
+    assert chk["mae"] < 0.5 * chk["mae_linear_interpolation"]  # the input explains what the line misses
+    truth = 50 + 3 * pd.read_csv(workspace / "gappy.csv").set_index("t")["drive"]
+    est = get_series("gappy_reg/temp")
+    hole = est.index[get_series("gappy_reg/temp_estimated") == 1]
+    hole = hole[hole < 1950]
+    assert np.mean(np.abs(est[hole] - truth[hole])) < 0.3
+
+
+def test_estimate_quality_beats_last_lab_value(workspace):
+    rng = np.random.default_rng(2)
+    t = np.arange(3000.0)
+    a = np.sin(t / 40) + 0.1 * rng.normal(size=len(t))
+    b = np.cos(t / 90) + 0.1 * rng.normal(size=len(t))
+    noise = 0.1 * rng.normal(size=len(t))
+    true_q = 10 + 2 * a - b
+    lab = np.full(len(t), np.nan)
+    lab[::50] = true_q[::50] + noise[::50]  # a lab sample every 50 steps
+    _write(workspace, "plant", pd.DataFrame({"t": t, "a": a, "b": b, "c": rng.normal(size=len(t)), "brix": lab}))
+    (workspace / "plant.meta.json").write_text(json.dumps({"series": {"brix": {"unit": "degBx", "max": 12.5}}}))
+
+    q = core.estimate_quality("plant/brix", ["a", "b", "c"])
+    assert q["n_lab_values"] == 60 and q["better_than_holding_last_value"]
+    assert q["cv_mae"][q["method"]] < 0.3 * q["mae_hold_last_lab_value"]
+    assert q["input_importance"][-1]["series"] == "plant/c"  # the unrelated input matters least
+    from model_as_a_tool.core.data import get_series
+    est = get_series(q["saved_as"])
+    assert len(est) == 3000 and np.mean(np.abs(est.values - true_q)) < 0.2
+    assert any(p["type"] == "estimate_outside_limits" for p in q["limit_periods"])
+
+
+def test_suggest_next_setpoint_finds_optimum(workspace):
+    rng = np.random.default_rng(3)
+
+    def run(temp, dose):  # yield peaks at temp 72, dose 1.4; impurity rises with temp
+        return 90 - 0.05 * (temp - 72) ** 2 - 20 * (dose - 1.4) ** 2 + 0.1 * rng.normal(), 0.02 * temp
+
+    trials = [(T, D, *run(T, D)) for T, D in zip(rng.uniform(50, 90, 5), rng.uniform(0.5, 2.5, 5))]
+    for _ in range(12):
+        _write(workspace, "trials", pd.DataFrame([(i, *tr) for i, tr in enumerate(trials)],
+                                                 columns=["trial", "temp", "dose", "yield", "impurity"]))
+        s = core.suggest_next_setpoint("trials/yield", ["temp", "dose"],
+                                       bounds={"temp": [50, 90], "dose": [0.5, 2.5]})
+        nxt = s["suggestions"][0]["setpoints"]
+        trials.append((nxt["trials/temp"], nxt["trials/dose"], *run(nxt["trials/temp"], nxt["trials/dose"])))
+    best = max(trials, key=lambda r: r[2])
+    assert best[2] > 89.5 and abs(best[0] - 72) < 4 and abs(best[1] - 1.4) < 0.15
+
+    # with an impurity limit below the unconstrained optimum's (0.02 * 72 = 1.44), suggestions respect it
+    c = core.suggest_next_setpoint("trials/yield", ["temp", "dose"], bounds={"temp": [50, 90], "dose": [0.5, 2.5]},
+                                   constraints=[{"series": "impurity", "max": 1.3}], n_suggestions=3)
+    assert len(c["suggestions"]) == 3
+    assert all(sg["setpoints"]["trials/temp"] < 66 for sg in c["suggestions"])
+
+
+# --- more classical models (2026-12-09) -----------------------------------------------------------
+
+
+def test_drift_control_charts():
+    refs = lambda run: [f"dosing_{run}/SC_B"]  # noqa: E731  (the pump speed shows the meter drift)
+    for method in ("cusum", "ewma"):
+        drift = core.detect_anomalies(refs("sensor_drift"), method=method, reference_end="0.9")
+        assert drift["n_events"] >= 1 and 0.9 < drift["first_event_start"] < 1.2 and drift["fraction_flagged"] > 0.8
+    c = core.detect_anomalies(refs("sensor_drift"), method="cusum", reference_end="0.9")
+    assert 0.95 < c["drift_onsets"][0]["estimated_onset"] < 1.1
+    q = core.check_quality("dosing_sensor_drift/SC_B", reference_end="0.9")
+    assert any(i["type"] == "drift" and i["mean_shift_since_onset"] < -3 for i in q["issues"])
+    assert not any(i["type"] == "drift" for i in core.check_quality("dosing_normal/SC_B")["issues"])
+
+
+@pytest.mark.parametrize("method", ["matrix_profile", "autoencoder"])
+def test_shape_and_autoencoder_detectors(method, workspace):
+    rng = np.random.default_rng(5)
+    t = np.arange(4000.0)
+    x = np.sin(t / 10) + 0.05 * rng.normal(size=len(t))
+    x[3000:3060] = np.sign(np.sin(t[3000:3060] / 10))  # the wave turns square for a while
+    _write(workspace, "wave", pd.DataFrame({"t": t, "x": x}))
+    r = core.detect_anomalies(["wave/x"], method=method, reference_end="2000", start="2001", window=40)
+    assert r["n_events"] >= 1
+    assert any(2950 <= e["peak_time"] <= 3110 for e in r["events"])
+    assert r["fraction_flagged"] < 0.1
+
+
+def test_fill_gaps_gp(workspace):
+    rng = np.random.default_rng(6)
+    t = np.arange(1500.0)
+    y = np.sin(t / 30) + 0.02 * rng.normal(size=len(t))
+    for a in range(100, 1400, 120):
+        y[a: a + 15] = np.nan
+    _write(workspace, "smooth", pd.DataFrame({"t": t, "y": y}))
+    r = core.fill_gaps("smooth/y", method="gp", save_as="smooth_gp")
+    chk = r["check_on_known_values"]
+    assert chk["mae"] < chk["mae_linear_interpolation"] and r["gaps"][0]["max_sd"] > 0
+
+
+def test_granger_direction(workspace):
+    rng = np.random.default_rng(0)
+    n = 3000
+    x = np.zeros(n)
+    for i in range(1, n):
+        x[i] = 0.8 * x[i - 1] + rng.normal()
+    y = np.r_[np.zeros(4), x[:-4]] * 1.5 + rng.normal(size=n)
+    _write(workspace, "cause", pd.DataFrame({"t": np.arange(n, dtype=float), "x": x, "y": y}))
+    g = core.lagged_correlation("cause/x", "cause/y", max_lag=10, granger=True)["granger"]
+    assert g["x_causes_y"]["significant"] and not g["y_causes_x"]["significant"]
+    assert g["x_causes_y"]["best_lag_samples"] == 4
+
+
+@pytest.mark.parametrize("method", ["fft", "minirocket"])
+def test_classify_new_methods(method, workspace):
+    rng = np.random.default_rng(7)
+    t = np.arange(6000) / 1000.0
+    hum = np.sin(2 * np.pi * 50 * t)
+    x = 0.3 * rng.normal(size=len(t)) + hum
+    x[2000:3000] += 0.8 * np.sin(2 * np.pi * 230 * t[2000:3000])  # a fault adds a high tone
+    x[5000:6000] += 0.8 * np.sin(2 * np.pi * 230 * t[5000:6000])
+    _write(workspace, "vib", pd.DataFrame({"t": t, "x": x}))
+    ex = [{"label": "normal", "start": 0.0, "end": 1.0}, {"label": "fault", "start": 2.0, "end": 3.0}]
+    r = core.classify_window(["vib/x"], ex, windows=[{"start": 3.5, "end": 4.5}, {"start": 5.0, "end": 5.999}],
+                             method=method)
+    assert [w["label"] for w in r["results"]] == ["normal", "fault"]
+
+
+def test_find_similar_dtw(workspace):
+    t = np.arange(3000.0)
+    x = np.zeros(len(t))
+    bump = np.sin(np.linspace(0, np.pi, 60)) ** 2
+    x[500:560] = bump
+    x[2000:2072] = np.interp(np.linspace(0, 59, 72), np.arange(60), bump)  # same bump, 20 % slower
+    x += 0.01 * np.random.default_rng(8).normal(size=len(t))
+    _write(workspace, "bumps", pd.DataFrame({"t": t, "x": x}))
+    r = core.find_similar(["bumps/x"], query_start=490, query_end=570, method="dtw", top_k=1)
+    assert 1980 <= r["matches"][0]["start"] <= 2020 and r["matches"][0]["distance"] < 0.5 * r["median_distance"]
+
+
+@pytest.mark.parametrize("model", ["sarimax", "gbm"])
+def test_classical_forecast_uses_the_plan(model):
+    r = core.backtest_compare("energy/power_kw", horizon=24, models=[model, "ets"], n_windows=2, season_length=24,
+                              future_covariates=["energy/planned_shift"])
+    mase = {x["model"]: x["MASE"] for x in r["ranking"]}
+    assert mase[model] < 0.5 * mase["ets"]
+
+
+def test_rul_extras(workspace):
+    rng = np.random.default_rng(9)
+    for i, life in enumerate([180, 200, 220, 240, 210, 190]):
+        c = np.arange(life)
+        wear = np.exp(c / life * 3) / np.exp(3)
+        _write(workspace, f"unit_{i}", pd.DataFrame({"cycle": c, "s1": wear + 0.02 * rng.normal(size=life),
+                                                     "s2": -2 * wear + 0.02 * rng.normal(size=life)}))
+    c = np.arange(150)
+    wear = np.exp(c / 200 * 3) / np.exp(3)
+    _write(workspace, "unit_test", pd.DataFrame({"cycle": c, "s1": wear, "s2": -2 * wear}))
+    r = core.estimate_rul("unit_test", [f"unit_{i}" for i in range(6)], extra=["gp", "weibull", "wear_curve"])
+    assert r["recommended_rul"] == r["regression"]["rul"]  # the extras don't change the answer
+    assert r["gp"]["interval_90"][0] <= r["gp"]["rul"] <= r["gp"]["interval_90"][1]
+    assert 0 < r["weibull"]["rul"] < 120 and r["weibull"]["range_10_90"][0] < r["weibull"]["range_10_90"][1]
+    assert r["wear_curve"]["model"] == "trend" and r["wear_curve"]["rul"] is not None
+    with pytest.raises(ValueError):
+        core.estimate_rul("unit_test", ["unit_0", "unit_1"], extra=["bogus"])
+
+
+# --- foundation-model workers: only with MAT_TEST_WORKERS="tabpfn=http://localhost:8106,moment=...,tspulse=..."
+
+
+def _with_workers():
+    import os
+
+    from model_as_a_tool.backends import RemoteBackend, register
+
+    spec = os.environ.get("MAT_TEST_WORKERS", "")
+    if not spec:
+        pytest.skip("set MAT_TEST_WORKERS to test the model workers")
+    names = []
+    for item in spec.split(","):
+        name, _, url = item.partition("=")
+        register(RemoteBackend(name.strip(), url.strip()))
+        names.append(name.strip())
+    return names
+
+
+def test_workers_end_to_end(workspace):
+    names = _with_workers()
+    rng = np.random.default_rng(10)
+    t = np.arange(2000.0)
+    temp = 50 + 3 * np.sin(t / 15) + 0.05 * rng.normal(size=len(t))
+    for a in range(100, 1900, 150):
+        temp[a: a + 12] = np.nan
+    _write(workspace, "gappy", pd.DataFrame({"t": t, "temp": temp}))
+    a_, b_ = np.sin(t / 40), np.cos(t / 90)
+    lab = np.full(len(t), np.nan)
+    lab[::40] = (10 + 2 * a_ - b_)[::40]
+    _write(workspace, "plant", pd.DataFrame({"t": t, "a": a_, "b": b_, "c": rng.normal(size=len(t)), "brix": lab}))
+    T, D = rng.uniform(50, 90, 8), rng.uniform(0.5, 2.5, 8)
+    _write(workspace, "trials", pd.DataFrame({"trial": range(8), "temp": T, "dose": D,
+                                              "yield": 90 - 0.05 * (T - 72) ** 2 - 20 * (D - 1.4) ** 2}))
+    for m in {"moment", "tspulse"} & set(names):
+        r = core.fill_gaps("gappy/temp", method=m, save_as=f"gappy_{m}")
+        assert r["n_missing"] > 0 and r["check_on_known_values"]["mae"] < r["check_on_known_values"]["signal_std"]
+        a = core.detect_anomalies(["dosing_normal/SC_B"], method="reconstruction", model=m, reference_end="0.9")
+        assert a["fraction_flagged"] < 0.05
+        s = core.find_similar(["dosing_pump_wear/SC_B"], query_start="1.5", query_end="1.8", method="embedding",
+                              model=m, top_k=1)
+        assert s["matches"]
+    if "tabpfn" in names:
+        q = core.estimate_quality("plant/brix", ["a", "b", "c"], method="tabpfn")
+        assert q["better_than_holding_last_value"]
+        o = core.suggest_next_setpoint("trials/yield", ["temp", "dose"], surrogate="tabpfn",
+                                       bounds={"temp": [50, 90], "dose": [0.5, 2.5]})
+        assert o["suggestions"] and o["surrogate"] == "tabpfn"
+        f = core.forecast("energy/power_kw", horizon=12, model="tabpfn", future_covariates=["energy/planned_shift"])
+        assert f["horizon_steps"] == 12

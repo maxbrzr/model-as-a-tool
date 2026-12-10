@@ -367,22 +367,90 @@ ch.value_axis.minimum_scale, ch.value_axis.maximum_scale, ch.value_axis.major_un
     ch.category_axis.tick_labels.number_format,
     ch.category_axis.tick_labels.number_format_is_linked,
 ) = "0", False
-text(s, 0.6, 4.78, 6.4, 0.3, "Our own simulation, modelled on SUPSI's dosing line. 5-minute averages.", size=12, color=GREY)
-text(s, 7.4, 1.35, 5.33, 0.4, [[("Why is the drink too weak?", B)]], size=20, color=PETROL)
-for i, (step, bg) in enumerate([("Syrup flow meter reads too high (the fault)", SAND), ("Controller slows the pump down", TINT),
-                                ("Meter shows the normal value again", TINT), ("Too little syrup, so the sugar is too low", TINT)]):
-    box(s, 7.4, 1.85 + i * 0.76, 5.33, 0.56, [[(f"{i + 1}  ", {**B, "color": AMBER}), (step, {"bold": i == 0})]], bg=bg, size=16)
+text(
+    s,
+    0.6,
+    4.78,
+    6.4,
+    0.3,
+    "Our own simulation, modelled on SUPSI's dosing line. 5-minute averages.",
+    size=12,
+    color=GREY,
+)
+text(
+    s,
+    7.4,
+    1.35,
+    5.33,
+    0.4,
+    [[("Why is the drink too weak?", B)]],
+    size=20,
+    color=PETROL,
+)
+for i, (step, bg) in enumerate(
+    [
+        ("Syrup flow meter reads too high (the fault)", SAND),
+        ("Controller slows the pump down", TINT),
+        ("Meter shows the normal value again", TINT),
+        ("Too little syrup, so the sugar is too low", TINT),
+    ]
+):
+    box(
+        s,
+        7.4,
+        1.85 + i * 0.76,
+        5.33,
+        0.56,
+        [[(f"{i + 1}  ", {**B, "color": AMBER}), (step, {"bold": i == 0})]],
+        bg=bg,
+        size=16,
+    )
     if i < 3:
         arrow(s, 9.97, 2.43 + i * 0.76, 0.2, 0.16, shape=MSO_SHAPE.DOWN_ARROW)
-text(s, 0.6, 5.25, 8.9, 0.4, [[("Time-series tasks to find the cause", B)]], size=20, color=PETROL)
-for i, (head, sub) in enumerate([("Sensor check", "No sensor errors found, sugar is really too low"),
-                                 ("Change detection", "Pump and sugar drop after 1:00, meter does not"),
-                                 ("Relation check", "Meter no longer fits the pump speed")]):
+text(
+    s,
+    0.6,
+    5.25,
+    8.9,
+    0.4,
+    [[("Time-series tasks to find the cause", B)]],
+    size=20,
+    color=PETROL,
+)
+for i, (head, sub) in enumerate(
+    [
+        ("Sensor check", "No sensor errors found, sugar is really too low"),
+        ("Change detection", "Pump and sugar drop after 1:00, meter does not"),
+        ("Relation check", "Meter no longer fits the pump speed"),
+    ]
+):
     last = i == 2
-    box(s, 0.6 + i * 3.1, 5.75, 2.8, 1.15, [[(head, {**B, "size": 16, "color": AMBER if last else PETROL})], sub],
-        bg=SAND if last else TINT, size=14, after=2)
-box(s, 9.9, 5.75, 2.83, 1.15, [[("Open point at SUPSI", {**B, "size": 16})], "Time-series models as tools for the agent"],
-    bg=PETROL, color=WHITE, size=14, after=2)
+    box(
+        s,
+        0.6 + i * 3.1,
+        5.75,
+        2.8,
+        1.15,
+        [[(head, {**B, "size": 16, "color": AMBER if last else PETROL})], sub],
+        bg=SAND if last else TINT,
+        size=14,
+        after=2,
+    )
+box(
+    s,
+    9.9,
+    5.75,
+    2.83,
+    1.15,
+    [
+        [("Open point at SUPSI", {**B, "size": 16})],
+        "Time-series models as tools for the agent",
+    ],
+    bg=PETROL,
+    color=WHITE,
+    size=14,
+    after=2,
+)
 
 # ---------------------------------------------------------------- 3 motivation
 s = slide(
@@ -393,7 +461,7 @@ s = slide(
 There is a lot of time-series data in manufacturing and many different problems. The dosing line is one of them and mainly needs three tasks (first row). With tools for this example only, we could not forecast or estimate remaining life.
 So we collected other problems and the tasks they need.
 Examples to read out: "When will this machine fail?" needs remaining-life estimation. "Is this a known fault?" needs classification or similarity search.
-The next slide explains the tasks.
+Next: why the agent should call predefined tools for these tasks, then how it reaches them. What each task needs as data: backup slide.
 Possible question: how did we find these problems? (TODO: literature, pilots, experience?)
 """,
 )
@@ -575,7 +643,7 @@ The operator asks a question. The agent in the middle picks tools; each box arou
 Example with the flow meter: the agent first used check_quality. Then compare_windows showed that the pump slowed down and the meter did not change. Then relation_check showed that the two no longer fit. This is from one of our runs.
 There are 12 tools for the tasks and 7 helper tools (look at data, load data, list models), so 19 in total. Three more are planned: fill_gaps, estimate_quality (soft sensor) and suggest_next_setpoint (optimisation).
 All tools are offered through an MCP server, a standard way to give tools to an agent. SUPSI also use MCP.
-Data: each task needs data besides the current signal (previous slide): normal operation for anomaly detection, labelled examples for classification, failed machines for remaining life. Today we simplify: the agent gets this data as named datasets and finds it with list_datasets. The vision is that the agent asks WP3's Manufacturing Memory Fabric where the current series is and where the data for the task is, because the Memory Fabric describes the shop floor. It is not available yet.
+Data: each task needs data besides the current signal (backup slide): normal operation for anomaly detection, labelled examples for classification, failed machines for remaining life. Today we simplify: the agent gets this data as named datasets and finds it with list_datasets. The vision is that the agent asks WP3's Manufacturing Memory Fabric where the current series is and where the data for the task is, because the Memory Fabric describes the shop floor. It is not available yet.
 """,
 )
 TASKS = [
@@ -742,11 +810,11 @@ text(
     ],
     size=15,
 )
-rows = [["Model", "For", "How it works", "Size", "Licence (commercial use)"]]
+rows = [["Model", "From", "How it works", "Size", "Licence (commercial use)"]]
 for m, kind_, how, size, lic, built in [
     (
         "Chronos-2",
-        "time series",
+        "Amazon",
         "transformer encoder on patches, links related series",
         "119 M",
         "Apache 2.0 (yes)",
@@ -754,7 +822,7 @@ for m, kind_, how, size, lic, built in [
     ),
     (
         "TiRex-2",
-        "time series",
+        "NX-AI",
         "xLSTM, a recurrent network",
         "83 M",
         "Apache 2.0 (yes)",
@@ -762,7 +830,7 @@ for m, kind_, how, size, lic, built in [
     ),
     (
         "Toto 2",
-        "time series",
+        "Datadog",
         "decoder transformer, trained on monitoring data",
         "22 M",
         "Apache 2.0 (yes)",
@@ -770,7 +838,7 @@ for m, kind_, how, size, lic, built in [
     ),
     (
         "TimesFM 2.5",
-        "time series",
+        "Google",
         "decoder-only transformer on patches",
         "231 M",
         "Apache 2.0 (yes)",
@@ -778,15 +846,15 @@ for m, kind_, how, size, lic, built in [
     ),
     (
         "Timestral",
-        "time series",
-        "from Mistral, see the model page",
+        "Mistral AI",
+        "see the model page",
         "28 M",
         "modified MIT (up to $20 M revenue/month)",
         True,
     ),
     (
         "MOMENT",
-        "time series",
+        "CMU Auton Lab",
         "T5 encoder, learns by filling in masked parts",
         "346 M",
         "MIT (yes)",
@@ -794,7 +862,7 @@ for m, kind_, how, size, lic, built in [
     ),
     (
         "TSPulse",
-        "time series",
+        "IBM",
         "very small mixer network",
         "1 M",
         "Apache 2.0 (yes)",
@@ -802,7 +870,7 @@ for m, kind_, how, size, lic, built in [
     ),
     (
         "TabPFN v2",
-        "tables",
+        "Prior Labs",
         "transformer trained on synthetic tables, predicts from example rows",
         "",
         "Apache 2.0 + attribution (yes)",
@@ -947,23 +1015,25 @@ rows = [
     [[[("Method", B)]], "new code each time", "chosen and tested by us"],
     [[[("Mistakes", B)]], "may go unnoticed", "rejected or flagged by the tool"],
     [[[("Repeatable", B)]], "differs from run to run", "same call, same method"],
-    [[[("Calls per question", B)]], "5.1", ("1.6", {"bg": SAND})],
-    [[[("Tokens per question", B)]], "36 000", ("27 000", {"bg": SAND})],
-    [[[("Correct (20 engines)", B)]], "5", ("15", {"bg": SAND})],
+    [
+        [[("Efficiency", B)]],
+        "more calls and tokens, less often right",
+        ("fewer calls and tokens, more often right", {"bg": SAND}),
+    ],
     [
         [[("The LLM has to", B)]],
         "implement the method",
         ("orchestrate: pick tool and data", {"bg": SAND}),
     ],
 ]
-table(s, 0.6, 1.4, [3.2, 4.2, 4.73], [0.5] + [0.5] * 7, rows, size=16, pad=0.12)
+table(s, 0.6, 1.4, [3.2, 4.2, 4.73], [0.5] + [0.5] * 5, rows, size=16, pad=0.12)
 text(
     s,
     0.6,
-    5.48,
+    4.55,
     12.13,
     0.3,
-    "Remaining life, NASA C-MAPSS FD003, the same 20 engines. " + SETUP,
+    "Efficiency measured on remaining life, NASA C-MAPSS FD003, the same 20 engines. " + SETUP,
     size=12,
     color=GREY,
 )
@@ -975,8 +1045,14 @@ box(
     0.85,
     [
         [
-            ("The agent orchestrates, the tool does the heavy lifting: ", {**B, "size": 18}),
-            ("the LLM does not implement the method, so a smaller and faster one may be enough.", {"size": 16}),
+            (
+                "The agent orchestrates, the tool does the heavy lifting: ",
+                {**B, "size": 18},
+            ),
+            (
+                "the LLM does not implement the method, so a smaller and faster one may be enough.",
+                {"size": 16},
+            ),
         ]
     ],
     bg=PETROL,
@@ -1358,8 +1434,7 @@ text(
     5.28,
     12.13,
     0.3,
-    "Same 20 FD003 engines for all bars (all 94: agent and tool alone 58 correct). "
-    + SETUP,
+    "Same 20 FD003 engines for all bars." + SETUP,
     size=12,
     color=GREY,
 )
@@ -1446,8 +1521,7 @@ text(
     5.2,
     12.13,
     0.4,
-    "One run on 9 Dec 2026, one attempt per case; only remaining life is unseen data. "
-    + SETUP,
+    "" + SETUP,
     size=12,
     color=GREY,
 )
@@ -1668,6 +1742,24 @@ for x, head, sub in [
         after=2,
         pad=0.25,
     )
+
+# ---------------------------------------------------------------- backup: divider, then these slides
+BACKUP = ["Time-series tasks and the data they need", "Classical or foundation models: tools alone"]
+s = slide(prs, layout, "Backup", "Extra slides for questions.")
+text(s, 0.6, 3.2, 12.13, 0.8, [[("Backup slides", {**B, "size": 28, "color": PETROL})]], size=28)
+ids = prs.slides._sldIdLst
+by_title = {sl.shapes.title.text: sid for sl, sid in zip(prs.slides, list(ids))}
+for title in BACKUP:  # move to the end, after the divider, in this order
+    sid = by_title[title]
+    ids.remove(sid)
+    ids.append(sid)
+# talk order: why predefined tools comes right after the problems and their tasks
+MOVE_AFTER = [("Advantages of predefined tools", "Problems in manufacturing and their tasks"),
+              ("Agent Harness and LLM for Experiments", "What we compare")]
+for title, after in MOVE_AFTER:
+    sid = by_title[title]
+    ids.remove(sid)
+    by_title[after].addnext(sid)
 
 fit_to_grid(prs)
 prs.core_properties.title = "Time-series models as tools for LLM agents"

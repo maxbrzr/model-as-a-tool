@@ -37,6 +37,8 @@ Typical flow: list_datasets -> describe_series / check_quality ->
 detect_anomalies / detect_change_points / compare_windows -> characterize_change
 (how each signal moved) / relation_check /
 lagged_correlation to locate the cause -> forecast for what happens next.
+Holes in a signal: fill_gaps. A value measured only rarely (lab): estimate_quality.
+Next trial to run when trials are expensive: suggest_next_setpoint.
 """
 
 # Agents pass 8.0 as often as "8.0", and "ds/x" as often as ["ds/x"]. Accept both.
@@ -151,10 +153,13 @@ def plot_series(series: StrList, start: Time | None = None, end: Time | None = N
 
 
 @mcp.tool()
-def check_quality(series: str | list[str], start: Time | None = None, end: Time | None = None) -> dict:
+def check_quality(series: str | list[str], start: Time | None = None, end: Time | None = None,
+                  reference_end: Time | None = None) -> dict:
     """Data-quality check: missing values, time gaps, flatlines (stuck sensor), spikes, out-of-range values.
-    Run this before trusting a signal: a sensor fault can look like a process fault."""
-    return _run_each(core.check_quality, series, start=start, end=end)
+    With reference_end (end of a stretch known to be good), also slow drift (CUSUM control chart: a sensor
+    losing calibration, with estimated onset). Run this before trusting a signal: a sensor fault can look like
+    a process fault."""
+    return _run_each(core.check_quality, series, start=start, end=end, reference_end=reference_end)
 
 
 @mcp.tool()
@@ -203,7 +208,11 @@ def detect_anomalies(series: StrList, method: str = "zscore",
     a separate known-good run (e.g. ["normal/x", "normal/y"] for series ["plant/x", "plant/y"]);
     then the whole of `series` (or start..end) is tested against that run.
     method: 'zscore' (per series, SPC-like), 'hotelling_t2' (multivariate, catches broken correlations),
-    'isolation_forest' (multivariate, nonlinear), 'forecast_band' (one series; points outside a
+    'isolation_forest' (multivariate, nonlinear), 'cusum' / 'ewma' (control charts: slow drift that no single
+    value shows, e.g. a sensor losing calibration; cusum also returns drift_onsets), 'matrix_profile' (unusual
+    shapes vs the reference windows of `window` samples; ignores level shifts), 'autoencoder' (neural network
+    rebuilding normal windows of all signals), 'reconstruction' (a foundation model, model='moment' or
+    'tspulse', rebuilds each point from its surroundings), 'forecast_band' (one series; points outside a
     foundation-model 1-99% forecast band from the signal's own past: catches sudden jumps, but follows a
     lasting anomaly and ignores the reference; for start and end of an anomaly prefer zscore). feature: 'value' (default) or 'rolling_std' (spread over `window`
     samples: finds periods where a signal gets noisier, e.g. vibration). Tip: test only the signals that
@@ -247,20 +256,71 @@ def characterize_change(series: StrList, start: Time | None = None, end: Time | 
 
 @mcp.tool()
 def estimate_rul(unit: str, fleet: StrList, signals: StrList | None = None, smooth: int = 10,
-                 cap: int | None = None, window: int = 30) -> dict:
+                 cap: int | None = None, window: int = 30, extra: StrList | None = None, model: str = "trend") -> dict:
     """Remaining useful life of `unit` (dataset name, one row per cycle) from `fleet`: datasets of similar
     units that ran until failure. Uses the signals that change with age (or `signals`). Returns a
     regression estimate (capped while the unit still looks healthy), a trajectory-similarity estimate
     with the range over fleet units, a health index (0 new, 1 failed) and recommended_rul (= the regression
-    estimate, the more accurate one)."""
-    return _run(core.estimate_rul, unit=unit, fleet=fleet, signals=signals, smooth=smooth, cap=cap, window=window)
+    estimate, the more accurate one). extra: more estimates for context, not more accurate on C-MAPSS:
+    'gp' (Gaussian process with an interval), 'weibull' (fleet lives only), 'wear_curve' (extrapolate the health
+    index to failure; model: 'trend' or a forecasting model)."""
+    return _run(core.estimate_rul, unit=unit, fleet=fleet, signals=signals, smooth=smooth, cap=cap, window=window,
+                extra=extra, model=model)
+
+
+@mcp.tool()
+def fill_gaps(series: OneStr, method: str = "auto", using: StrList | None = None, start: Time | None = None,
+              end: Time | None = None, save_as: str | None = None) -> dict:
+    """Fill missing values and time gaps of one signal, when another tool or a report needs it complete.
+    method: 'kalman' (default without `using`: smooth line with an uncertainty that grows inside long gaps),
+    'regression' (default with `using`: from other signals that move with this one, e.g. the pump speed for
+    a flow; follows changes inside the gap), 'gp' (Gaussian process on the values around each gap),
+    'moment' / 'tspulse' (foundation model rebuilds the gap; gaps up to 256 points), 'linear'. Checks itself by hiding known stretches as long as the
+    real gaps (check_on_known_values, next to plain linear interpolation). Saves the complete signal as a
+    dataset (default "<dataset>_filled", same column name, plus "<column>_estimated" = 1 where filled):
+    pass that reference to other tools. Run check_quality first: a frozen sensor is not a gap."""
+    return _run(core.fill_gaps, ref=series, method=method, using=using, start=start, end=end, save_as=save_as)
+
+
+@mcp.tool()
+def estimate_quality(target: str, inputs: StrList, start: Time | None = None, end: Time | None = None,
+                     method: str = "auto", window: int = 1, lag: int = 0, save_as: str | None = None) -> dict:
+    """Soft sensor: estimate a value that is only measured rarely (a lab value, a quality check) at every
+    time step from signals measured all the time. target: the rare series (empty between samples);
+    inputs: the process signals that should explain it. method: 'auto' (lowest cross-validated error of
+    'ridge', 'pls', 'gp', 'gbm', and 'tabpfn' when its worker runs) or one of them. window: average the inputs over that many samples before each lab value;
+    lag: the lab value reacts that many samples after the inputs. Returns the estimate now with a 90 %
+    interval, the error on unseen lab values next to "hold the last lab value", input importance, periods
+    outside the target's limits, and saves the estimate as a dataset (default "<dataset>_soft",
+    column "<target>_estimate") for forecast, detect_anomalies or plot_series. end: use only lab values
+    known by then."""
+    return _run(core.estimate_quality, target=target, inputs=inputs, start=start, end=end, method=method,
+                window=window, lag=lag, save_as=save_as)
+
+
+@mcp.tool()
+def suggest_next_setpoint(objective: str, setpoints: StrList, goal: str = "maximize",
+                          bounds: dict[str, list[float]] | None = None, constraints: list[dict] | None = None,
+                          n_suggestions: int = 1, surrogate: str = "gp") -> dict:
+    """Optimisation when each trial is expensive: the most promising next setpoints from the trials so far
+    (Bayesian optimisation with a Gaussian process). objective: "dataset/column" of a table with one row per
+    trial; setpoints: its setting columns ("temp" or "dataset/temp"). goal: 'maximize' or 'minimize'.
+    bounds: {"temp": [low, high]} (default: series limits, else the tried range +10 %). constraints:
+    [{"series": "impurity", "max": 0.5}] (or "min"), each modelled from the trials too.
+    Returns the best trial, suggestions (predicted result, 90 % interval, explore or exploit, probability
+    that the constraints hold), where the model expects the best result, and which setpoints matter.
+    surrogate: 'gp' (default) or 'tabpfn' (TabPFN v2 worker)."""
+    return _run(core.suggest_next_setpoint, objective=objective, setpoints=setpoints, goal=goal, bounds=bounds,
+                constraints=constraints, n_suggestions=n_suggestions, surrogate=surrogate)
 
 
 @mcp.tool()
 def lagged_correlation(x: str, y: str, max_lag: int = 50, start: Time | None = None, end: Time | None = None,
-                       difference: bool = True) -> dict:
-    """Cross-correlation between two series over +/- max_lag samples: which one leads, by how much."""
-    return _run(core.lagged_correlation, x=x, y=y, max_lag=max_lag, start=start, end=end, difference=difference)
+                       difference: bool = True, granger: bool = False) -> dict:
+    """Cross-correlation between two series over +/- max_lag samples: which one leads, by how much.
+    granger=True adds a Granger causality test in both directions (does one's past help predict the other?)."""
+    return _run(core.lagged_correlation, x=x, y=y, max_lag=max_lag, start=start, end=end, difference=difference,
+                granger=granger)
 
 
 @mcp.tool()
@@ -268,8 +328,9 @@ def relation_check(target: str, inputs: StrList, reference_start: Time | None = 
                    reference_end: Time | None = None, start: Time | None = None, end: Time | None = None,
                    model: str = "linear", lag: int = 0) -> dict:
     """Learn how `target` normally depends on `inputs` (on a normal reference window), then check whether
-    that relation still holds in the test window. model: 'linear' or 'gp' (Gaussian process with
-    uncertainty). A broken relation points at a faulty sensor, actuator or a hidden cause even when each
+    that relation still holds in the test window. model: 'linear', 'gp' (Gaussian process with
+    uncertainty), or 'chronos2' / 'tirex2' (foundation model predicts the target from the inputs alone over the
+    test window; catches nonlinear and delayed relations; test window up to ~5000 points). A broken relation points at a faulty sensor, actuator or a hidden cause even when each
     signal looks normal on its own (e.g. pump speed falls while the measured flow stays on target)."""
     return _run(core.relation_check, target=target, inputs=inputs, reference_start=reference_start,
                 reference_end=reference_end, start=start, end=end, model=model, lag=lag)
@@ -281,7 +342,9 @@ def find_similar(series: StrList, query_start: Time, query_end: Time, search_sta
                  model: str | None = None) -> dict:
     """Find the periods that look most like a query window (e.g. an operator's example of a problem).
     method: 'features' (level, spread, trend, roughness; default), 'shape' (pattern only, ignores
-    level/scale), 'embedding' (foundation-model embeddings, needs a model with embeddings=true).
+    level/scale), 'dtw' (shape that may be stretched or shifted in time), 'fft' (features plus frequency
+    bands), 'minirocket' (convolution features), 'embedding' (foundation-model embeddings, model= a worker
+    with embeddings=true: chronos2, moment, tspulse).
     Returns non-overlapping matches with distances; compare with median_distance.
     To decide which of several labelled conditions a window shows, use classify_window instead."""
     return _run(core.find_similar, series=series, query_start=query_start, query_end=query_end,
@@ -298,8 +361,9 @@ def classify_window(series: StrList, examples: list[dict], start: Time | None = 
     several examples per label help; an example may add "dataset": "<name>" to take its window from
     another dataset with the same series names, e.g. a log of past faults). Classify given `windows` [{"start", "end"}], or scan
     [start, end] and get labelled segments. Periods unlike every example are labelled 'unknown'.
-    method: 'features' (default), 'shape' or 'embedding' (with model='chronos2' when a worker with
-    embeddings=true runs; the most accurate on vibration)."""
+    method: 'features' (default), 'shape', 'fft' (features plus frequency bands; vibration),
+    'minirocket' (convolution features with a trained ridge classifier), 'tabpfn' (fft features classified by
+    TabPFN v2, needs its worker) or 'embedding' (model='chronos2', 'moment' or 'tspulse' when that worker runs)."""
     return _run(core.classify_window, series=series, examples=examples, start=start, end=end,
                 windows=windows, method=method, k=k, model=model)
 
