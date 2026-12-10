@@ -1,11 +1,14 @@
 """Builds slides/time_series_tools.pptx on the KIT template. Content comes from STORY.md.
 
 uv run --no-project --with python-pptx --with pillow python slides/make_slides.py
+uv run --no-project --with python-pptx --with pillow python slides/make_slides.py eurofmx
+  (euroFMX template, taken from the Pilot 6 Bilbao deck; writes time_series_tools_eurofmx.pptx)
 """
 
 import copy
 import csv
 import io
+import sys
 import zipfile
 from pathlib import Path
 
@@ -25,9 +28,16 @@ from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
 HERE = Path(__file__).parent
-OUT = HERE / "time_series_tools.pptx"
+THEME = sys.argv[1] if len(sys.argv) > 1 else "kit"
+assert THEME in ("kit", "eurofmx"), THEME
+EUROFMX = THEME == "eurofmx"
+OUT = HERE / ("time_series_tools_eurofmx.pptx" if EUROFMX else "time_series_tools.pptx")
 
-TEMPLATE = HERE / "KIT_PPT Template_EN.potx"
+TEMPLATE = HERE / (
+    "euroFMX_Pilot6_UC2B_GHI_Bilbao_Oct_2026_final.pptx"
+    if EUROFMX
+    else "KIT_PPT Template_EN.potx"
+)
 FOOTER = "Maximilian Burzer - Time Series Tool Suite for Agents in Manufacturing"
 DATE = "10.12.2026"
 
@@ -40,6 +50,21 @@ AMBER, GREY, SAND, LINE = (
     (T.ACCENT_3, 0.8),
     T.BACKGROUND_2,
 )
+if EUROFMX:
+    # euroFMX theme: tx1 grey 666666, dk2 grey-blue 879296, accent1 green 73B730, accent3 navy 2F465E,
+    # accent6 light grey C1C1C1. Green = classical / main colour (darkened for text), navy = emphasis.
+    INK, WHITE, PETROL, TINT = (
+        T.TEXT_1,
+        T.BACKGROUND_1,
+        (T.ACCENT_1, -0.25),
+        (T.TEXT_2, 0.8),
+    )
+    AMBER, GREY, SAND, LINE = (
+        T.ACCENT_3,
+        (T.TEXT_2, -0.25),
+        (T.ACCENT_1, 0.8),
+        T.ACCENT_6,
+    )
 
 
 def paint(color, value):
@@ -49,11 +74,11 @@ def paint(color, value):
         color.brightness = brightness
 
 
-def set_up():
+def open_template(path):
     # python-pptx can't open .potx, so change the content type in memory
     buf = io.BytesIO()
     with (
-        zipfile.ZipFile(TEMPLATE) as src,
+        zipfile.ZipFile(path) as src,
         zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as dst,
     ):
         for n in src.namelist():
@@ -63,12 +88,41 @@ def set_up():
                     b"presentationml.template.main", b"presentationml.presentation.main"
                 )
             dst.writestr(n, data)
-    prs = Presentation(buf)
+    return Presentation(buf)
+
+
+def kit_logo(s, x, y, w):
+    """The coloured KIT logo (vector shapes) from the KIT template, with fixed colours."""
+    kit = open_template(HERE / "KIT_PPT Template_EN.potx")
+    src = next(
+        sh
+        for l in kit.slide_layouts
+        for sh in l.shapes
+        if sh.shape_type == 6 and "000000" in sh._element.xml and "accent1" in sh._element.xml
+    )
+    g = copy.deepcopy(src._element)
+    for c in g.iter(qn("a:schemeClr")):  # KIT green, not the theme's accent colour
+        c.tag, c.attrib["val"] = qn("a:srgbClr"), "009682"
+        for child in list(c):
+            c.remove(child)
+    next_id = max(int(e.get("id")) for e in s.shapes._spTree.iter(qn("p:cNvPr"))) + 1
+    for i, e in enumerate(g.iter(qn("p:cNvPr"))):
+        e.set("id", str(next_id + i))
+    g.find(qn("p:nvGrpSpPr")).find(qn("p:cNvPr")).set("descr", "KIT logo")
+    s.shapes._spTree.append(g)
+    logo = s.shapes[-1]
+    logo.left, logo.top = Inches(x), Inches(y)
+    logo.width, logo.height = Inches(w), int(Inches(w) * src.height / src.width)
+
+
+def set_up():
+    prs = open_template(TEMPLATE)
     ids = prs.slides._sldIdLst
     for sld in list(ids):  # the template's sample slides
         prs.part.drop_rel(sld.rId)
         ids.remove(sld)
-    return prs, next(l for l in prs.slide_layouts if l.name == "Titel und Text")
+    name = "1_Título y texto una columna" if EUROFMX else "Titel und Text"
+    return prs, next(l for l in prs.slide_layouts if l.name == name)
 
 
 def title_picture(path, w=898, h=1500):
@@ -103,6 +157,18 @@ def title_picture(path, w=898, h=1500):
 def slide(prs, layout, title, notes):
     s = prs.slides.add_slide(layout)
     s.shapes.title.text_frame.text = title
+    if EUROFMX and layout.name == "1_Título y texto una columna":
+        # the layout's title is narrow, between the logos; use one wider line under the top logo
+        t = s.shapes.title
+        t.left, t.top, t.width, t.height = (
+            Inches(0.6),
+            Inches(0.68),
+            Inches(12.13),
+            Inches(0.45),
+        )
+        t.text_frame.margin_top = t.text_frame.margin_bottom = 0
+        t.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+        t.text_frame.paragraphs[0].runs[0].font.size = Pt(28)
     for ph in list(s.placeholders):
         if ph.placeholder_format.type == PP_PLACEHOLDER.BODY:
             ph._element.getparent().remove(ph._element)
@@ -111,9 +177,15 @@ def slide(prs, layout, title, notes):
     ) in layout.placeholders:  # python-pptx doesn't copy date, footer and slide number
         kind = ph.placeholder_format.type
         if kind in (
-            PP_PLACEHOLDER.DATE,
-            PP_PLACEHOLDER.FOOTER,
-            PP_PLACEHOLDER.SLIDE_NUMBER,
+            (
+                PP_PLACEHOLDER.SLIDE_NUMBER,
+            )  # date and footer would sit on the template's logos
+            if EUROFMX
+            else (
+                PP_PLACEHOLDER.DATE,
+                PP_PLACEHOLDER.FOOTER,
+                PP_PLACEHOLDER.SLIDE_NUMBER,
+            )
         ):
             s.shapes._spTree.append(copy.deepcopy(ph._element))
             if kind != PP_PLACEHOLDER.SLIDE_NUMBER:
@@ -269,13 +341,42 @@ SETUP = "LLM: Mistral Small 4 (KIT). Harness: Inspect AI agent loop with our MCP
 prs, layout = set_up()
 
 # ---------------------------------------------------------------- 1 title
-s = prs.slides.add_slide(next(l for l in prs.slide_layouts if l.name == "Titelfolie"))
-s.shapes.title.text_frame.text = "Time Series Tool Suite for Agents in Manufacturing"
-title_picture(HERE / "title_picture.png")
-for ph in list(s.placeholders):
+if (
+    EUROFMX
+):  # the template's title slide has a subtitle (big line) and one text line, no title
+    s = prs.slides.add_slide(
+        next(l for l in prs.slide_layouts if l.name == "Diapositiva de título")
+    )
+    for ph in s.placeholders:
+        if ph.placeholder_format.type == PP_PLACEHOLDER.SUBTITLE:
+            ph.text_frame.text = "Time Series Tool Suite for Agents in Manufacturing"
+            ph.left, ph.top, ph.width, ph.height = Inches(1.67), Inches(4.15), Inches(10.0), Inches(0.84)
+        else:
+            # as wide as the title line above; set all four, or python-pptx puts it at the top
+            ph.left, ph.top, ph.width, ph.height = Inches(1.67), Inches(5.6), Inches(10.0), Inches(0.72)
+            fill(
+                ph.text_frame,
+                [
+                    "Maximilian Burzer, Till Riedel · KIT",
+                    "euroFMX WP4, coordination meeting T4.2 · 10 December 2026",
+                ],
+                size=18,
+                color=T.TEXT_2,
+                align=PP_ALIGN.CENTER,
+            )
+    kit_logo(s, 11.54, 6.67, 1.34)  # bottom right, where the euroFMX deck has its partner logos
+else:
+    s = prs.slides.add_slide(
+        next(l for l in prs.slide_layouts if l.name == "Titelfolie")
+    )
+    s.shapes.title.text_frame.text = (
+        "Time Series Tool Suite for Agents in Manufacturing"
+    )
+    title_picture(HERE / "title_picture.png")
+for ph in [] if EUROFMX else list(s.placeholders):
     kind = ph.placeholder_format.type
     if kind == PP_PLACEHOLDER.SUBTITLE:
-        ph.text_frame.text = "Maximilian Burzer, KIT\neuroFMX WP4, coordination meeting T4.2\n10 December 2026"
+        ph.text_frame.text = "Maximilian Burzer, Till Riedel, KIT\neuroFMX WP4, coordination meeting T4.2\n10 December 2026"
     elif kind == PP_PLACEHOLDER.PICTURE:
         ph.insert_picture(str(HERE / "title_picture.png"))._element.nvPicPr.cNvPr.set(
             "descr", "Sensor signals of the dosing line"
@@ -627,7 +728,7 @@ text(
     0.6,
     6.72,
     12.13,
-    0.3,
+    0.25,
     "* Invented example. The others are based on our test cases.",
     size=12,
     color=GREY,
@@ -1017,8 +1118,8 @@ rows = [
     [[[("Repeatable", B)]], "differs from run to run", "same call, same method"],
     [
         [[("Efficiency", B)]],
-        "more calls and tokens, less often right",
-        ("fewer calls and tokens, more often right", {"bg": SAND}),
+        "more calls and tokens",
+        ("fewer calls and tokens", {"bg": SAND}),
     ],
     [
         [[("The LLM has to", B)]],
@@ -1027,16 +1128,6 @@ rows = [
     ],
 ]
 table(s, 0.6, 1.4, [3.2, 4.2, 4.73], [0.5] + [0.5] * 5, rows, size=16, pad=0.12)
-text(
-    s,
-    0.6,
-    4.55,
-    12.13,
-    0.3,
-    "Efficiency measured on remaining life, NASA C-MAPSS FD003, the same 20 engines. " + SETUP,
-    size=12,
-    color=GREY,
-)
 box(
     s,
     0.6,
@@ -1295,11 +1386,6 @@ for i, (head, lines, bg, c) in enumerate(
                     ("Fair: ", B),
                     ("the same loop for every baseline, as at SUPSI", {}),
                 ],
-                [
-                    ("Leaderboard: ", B),
-                    ("pi and OpenCode connected too; OpenCode tied 1st", {}),
-                ],
-                [("Harness matters less than the LLM", {"italic": True})],
             ],
             TINT,
             INK,
@@ -1352,17 +1438,6 @@ box(
     bg=PETROL,
     color=WHITE,
     pad=0.3,
-)
-text(
-    s,
-    0.6,
-    6.2,
-    12.13,
-    0.5,
-    "Harness Leaderboard v0.1.16, Hugging Face (harness-hub), 9 Dec 2026: coding tasks (Terminal-Bench 2.1, DeepSWE v1.1), "
-    "open models; OpenCode 52.9 %, pi 51.1 %. Mistral Small 4: mistral.ai/news/mistral-small-4 and the model card.",
-    size=12,
-    color=GREY,
 )
 
 # ---------------------------------------------------------------- 11 remaining life
@@ -1744,24 +1819,55 @@ for x, head, sub in [
     )
 
 # ---------------------------------------------------------------- backup: divider, then these slides
-BACKUP = ["Time-series tasks and the data they need", "Classical or foundation models: tools alone"]
-s = slide(prs, layout, "Backup", "Extra slides for questions.")
-text(s, 0.6, 3.2, 12.13, 0.8, [[("Backup slides", {**B, "size": 28, "color": PETROL})]], size=28)
+BACKUP = [
+    "Time-series tasks and the data they need",
+    "Classical or foundation models: tools alone",
+]
+if EUROFMX:  # the template's section divider
+    s = slide(
+        prs,
+        next(l for l in prs.slide_layouts if l.name == "Encabezado de sección"),
+        "Backup",
+        "Extra slides for questions.",
+    )
+else:
+    s = slide(prs, layout, "Backup", "Extra slides for questions.")
+    text(
+        s,
+        0.6,
+        3.2,
+        12.13,
+        0.8,
+        [[("Backup slides", {**B, "size": 28, "color": PETROL})]],
+        size=28,
+    )
 ids = prs.slides._sldIdLst
-by_title = {sl.shapes.title.text: sid for sl, sid in zip(prs.slides, list(ids))}
+by_title = {
+    sl.shapes.title.text: sid
+    for sl, sid in zip(prs.slides, list(ids))
+    if sl.shapes.title is not None
+}
 for title in BACKUP:  # move to the end, after the divider, in this order
     sid = by_title[title]
     ids.remove(sid)
     ids.append(sid)
 # talk order: why predefined tools comes right after the problems and their tasks
-MOVE_AFTER = [("Advantages of predefined tools", "Problems in manufacturing and their tasks"),
-              ("Agent Harness and LLM for Experiments", "What we compare")]
+MOVE_AFTER = [
+    ("Advantages of predefined tools", "Problems in manufacturing and their tasks"),
+    ("Agent Harness and LLM for Experiments", "What we compare"),
+]
 for title, after in MOVE_AFTER:
     sid = by_title[title]
     ids.remove(sid)
     by_title[after].addnext(sid)
 
-fit_to_grid(prs)
+if EUROFMX:  # keep the authored width (0.6 in margins), move up, clear of the logos at the bottom
+    for sl in list(prs.slides)[1:]:
+        for sh in sl.shapes:
+            if not sh.is_placeholder:
+                sh.top = sh.top - Inches(0.17)
+else:
+    fit_to_grid(prs)
 prs.core_properties.title = "Time-series models as tools for LLM agents"
 prs.core_properties.author = ""
 prs.save(OUT)
